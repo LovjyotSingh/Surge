@@ -46,6 +46,10 @@ spring:
           time_zone: UTC
 
 surge:
+  metrics:
+    # HTTP Basic scrape user for /actuator/prometheus (the only actuator path besides health). No password = denied.
+    user: ${SURGE_METRICS_USER:prometheus}
+    password: ${METRICS_PASSWORD:}
   # dev (default, local) or prod. Compose's prod overlay sets SURGE_ENV=prod, which turns on the startup guards.
   env: ${SURGE_ENV:dev}
   mail:
@@ -95,7 +99,7 @@ management:
   endpoints:
     web:
       exposure:
-        include: health,info,prometheus
+        include: health,prometheus
 
 logging:
   level:

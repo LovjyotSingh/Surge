@@ -33,9 +33,13 @@ import org.springframework.test.context.bean.override.mockito.MockitoSpyBean;
 @SpringBootTest(webEnvironment = WebEnvironment.RANDOM_PORT, properties = {"eureka.client.enabled=false",
         "spring.cloud.config.enabled=false",
         "spring.cloud.gateway.server.webflux.httpclient.response-timeout=1500ms",
-        "surge.security.trusted-proxies=127[.]0[.]0[.]1|0:0:0:0:0:0:0:1"})
+        "surge.security.trusted-proxies=127[.]0[.]0[.]1|0:0:0:0:0:0:0:1",
+        "surge.metrics.password=" + IntegrationTest.METRICS_PASSWORD})
 @AutoConfigureWebTestClient
 @MockitoSpyBean(types = {ReactiveStringRedisTemplate.class, InternalTokenSigner.class})
 @Import({TestcontainersConfig.class, TestClocks.class})
 public @interface IntegrationTest {
+
+    /** The scrape user's password for every test ({@code surge.metrics.password}); the user is the default. */
+    String METRICS_PASSWORD = "test-scrape-password-0123456789";
 }

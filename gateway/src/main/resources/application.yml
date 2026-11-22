@@ -47,6 +47,10 @@ spring:
             response-timeout: 30s
 
 surge:
+  metrics:
+    # HTTP Basic scrape user for /actuator/prometheus (the only actuator path besides health). No password = denied.
+    user: ${SURGE_METRICS_USER:prometheus}
+    password: ${METRICS_PASSWORD:}
   # dev (default, local) or prod. Compose's prod overlay sets SURGE_ENV=prod: then no committed development key works.
   env: ${SURGE_ENV:dev}
   internal-identity:
@@ -109,7 +113,7 @@ management:
   endpoints:
     web:
       exposure:
-        include: health,info
+        include: health,prometheus
 
 logging:
   level:

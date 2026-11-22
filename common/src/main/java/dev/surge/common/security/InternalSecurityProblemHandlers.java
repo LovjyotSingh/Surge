@@ -11,6 +11,8 @@ import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
 import org.springframework.http.ProblemDetail;
 import org.springframework.security.access.AccessDeniedException;
+import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
+import org.springframework.security.core.Authentication;
 import org.springframework.security.core.AuthenticationException;
 import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.security.web.AuthenticationEntryPoint;
@@ -40,8 +42,11 @@ public final class InternalSecurityProblemHandlers implements AuthenticationEntr
     @Override
     public void handle(HttpServletRequest request, HttpServletResponse response, AccessDeniedException e)
             throws IOException {
-        boolean anonymous = InternalIdentityAuthenticationConverter
-                .identityOf(SecurityContextHolder.getContext().getAuthentication())
+        Authentication authentication = SecurityContextHolder.getContext().getAuthentication();
+        // the scrape user (HTTP Basic, no identity) refused on a path it may not read: forbidden, not "missing user"
+        boolean scrapeUser = authentication instanceof UsernamePasswordAuthenticationToken
+                && authentication.isAuthenticated();
+        boolean anonymous = !scrapeUser && InternalIdentityAuthenticationConverter.identityOf(authentication)
                 .map(InternalIdentity::isAnonymous).orElse(true);
         ProblemDetail problem = anonymous
                 ? Problems.of(HttpStatus.UNAUTHORIZED, "missing-user", "Missing or invalid user",

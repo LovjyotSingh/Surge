@@ -62,6 +62,10 @@ spring:
         max.block.ms: 5000
 
 surge:
+  metrics:
+    # HTTP Basic scrape user for /actuator/prometheus (the only actuator path besides health). No password = denied.
+    user: ${SURGE_METRICS_USER:prometheus}
+    password: ${METRICS_PASSWORD:}
   kafka:
     # Read by spring.kafka.properties.sasl.jaas.config above (and checked in prod). No quotes or backslashes.
     username: ${KAFKA_USER:}
@@ -104,7 +108,7 @@ management:
   endpoints:
     web:
       exposure:
-        include: health,info,prometheus
+        include: health,prometheus
 
 logging:
   level:

@@ -69,7 +69,7 @@ class ConfigServerTest {
 
     @Test
     void servesSharedSettingsToEveryApplication() throws Exception {
-        assertThat(served("anything")).containsEntry("management.endpoints.web.exposure.include", "health,info,prometheus");
+        assertThat(served("anything")).containsEntry("management.endpoints.web.exposure.include", "health,prometheus");
     }
 
     @Test

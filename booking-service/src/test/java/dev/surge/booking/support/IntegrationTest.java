@@ -27,10 +27,14 @@ import org.springframework.test.context.bean.override.mockito.MockitoSpyBean;
 @Target(ElementType.TYPE)
 @Retention(RetentionPolicy.RUNTIME)
 @SpringBootTest(properties = {"surge.outbox.poll-interval=PT1H", "surge.hold.sweep-interval=PT1H",
-        "surge.payment.reconcile-interval=PT1H", "eureka.client.enabled=false", "spring.cloud.config.enabled=false"})
+        "surge.payment.reconcile-interval=PT1H", "eureka.client.enabled=false", "spring.cloud.config.enabled=false",
+        "surge.metrics.password=" + IntegrationTest.METRICS_PASSWORD})
 @AutoConfigureMockMvc
 @MockitoSpyBean(types = {PaymentGateway.class, OutboxPublisher.class, KafkaTemplate.class, OrderWriter.class,
         OrderReader.class})
 @Import({TestcontainersConfig.class, TestData.class})
 public @interface IntegrationTest {
+
+    /** The scrape user's password for every test ({@code surge.metrics.password}); the user is the default. */
+    String METRICS_PASSWORD = "test-scrape-password-0123456789";
 }

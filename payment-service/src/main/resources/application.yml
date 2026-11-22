@@ -17,6 +17,10 @@ spring:
       enabled: true
 
 surge:
+  metrics:
+    # HTTP Basic scrape user for /actuator/prometheus (the only actuator path besides health). No password = denied.
+    user: ${SURGE_METRICS_USER:prometheus}
+    password: ${METRICS_PASSWORD:}
   # dev (default, local) or prod; SURGE_PUBLIC_DEPLOYMENT=true (prod overlay) refuses dev. Checked by common (SurgeEnv).
   env: ${SURGE_ENV:dev}
   security:
@@ -50,7 +54,7 @@ management:
   endpoints:
     web:
       exposure:
-        include: health,info,prometheus
+        include: health,prometheus
 
 logging:
   level:

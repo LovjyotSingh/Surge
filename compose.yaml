@@ -62,6 +62,9 @@ x-spring-env: &spring-env
   EUREKA_HOST: discovery:8761
   EUREKA_USER: ${EUREKA_USER:?run docker/gen-secrets.sh first}
   # CONFIG_PASSWORD and EUREKA_PASSWORD: secret files, listed in every Spring service below.
+  # The user Prometheus scrapes /actuator/prometheus as (HTTP Basic); its password is the METRICS_PASSWORD secret file
+  # in every service that has a metrics endpoint (all but discovery and config-server).
+  SURGE_METRICS_USER: ${SURGE_METRICS_USER:-prometheus}
   # Register the address on the app network with Eureka (a service on several networks would otherwise pick the
   # first interface, possibly a data network the gateway cannot reach).
   SPRING_CLOUD_INETUTILS_PREFERREDNETWORKS: "10.30.251."
@@ -356,6 +359,7 @@ services:
     secrets:
       - { source: config_password, target: /run/secrets/env/CONFIG_PASSWORD }
       - { source: eureka_password, target: /run/secrets/env/EUREKA_PASSWORD }
+      - { source: metrics_password, target: /run/secrets/env/METRICS_PASSWORD }
       - { source: mysql_auth_password, target: /run/secrets/env/MYSQL_PASSWORD }
       - { source: surge_admin_password, target: /run/secrets/env/SURGE_ADMIN_PASSWORD }
       - source: jwt_key
@@ -382,6 +386,7 @@ services:
     secrets:
       - { source: config_password, target: /run/secrets/env/CONFIG_PASSWORD }
       - { source: eureka_password, target: /run/secrets/env/EUREKA_PASSWORD }
+      - { source: metrics_password, target: /run/secrets/env/METRICS_PASSWORD }
       - source: internal_jwks
         target: internal-jwks.json
     networks: [app]
@@ -409,6 +414,7 @@ services:
     secrets:
       - { source: config_password, target: /run/secrets/env/CONFIG_PASSWORD }
       - { source: eureka_password, target: /run/secrets/env/EUREKA_PASSWORD }
+      - { source: metrics_password, target: /run/secrets/env/METRICS_PASSWORD }
       - { source: mysql_catalog_password, target: /run/secrets/env/MYSQL_PASSWORD }
       - { source: kafka_catalog_password, target: /run/secrets/env/KAFKA_PASSWORD }
       - { source: elasticsearch_catalog_password, target: /run/secrets/env/ELASTICSEARCH_PASSWORD }
@@ -453,6 +459,7 @@ services:
     secrets:
       - { source: config_password, target: /run/secrets/env/CONFIG_PASSWORD }
       - { source: eureka_password, target: /run/secrets/env/EUREKA_PASSWORD }
+      - { source: metrics_password, target: /run/secrets/env/METRICS_PASSWORD }
       - { source: mysql_booking_password, target: /run/secrets/env/MYSQL_PASSWORD }
       - { source: redis_booking_password, target: /run/secrets/env/REDIS_PASSWORD }
       - { source: kafka_booking_password, target: /run/secrets/env/KAFKA_PASSWORD }
@@ -504,6 +511,7 @@ services:
     secrets:
       - { source: config_password, target: /run/secrets/env/CONFIG_PASSWORD }
       - { source: eureka_password, target: /run/secrets/env/EUREKA_PASSWORD }
+      - { source: metrics_password, target: /run/secrets/env/METRICS_PASSWORD }
       - { source: mysql_notification_password, target: /run/secrets/env/MYSQL_PASSWORD }
       - { source: kafka_notification_password, target: /run/secrets/env/KAFKA_PASSWORD }
       - { source: rabbit_notification_password, target: /run/secrets/env/RABBIT_PASSWORD }
@@ -547,6 +555,7 @@ services:
     secrets:
       - { source: config_password, target: /run/secrets/env/CONFIG_PASSWORD }
       - { source: eureka_password, target: /run/secrets/env/EUREKA_PASSWORD }
+      - { source: metrics_password, target: /run/secrets/env/METRICS_PASSWORD }
       - { source: redis_gateway_password, target: /run/secrets/env/REDIS_PASSWORD }
       - source: gateway_key
         target: gateway.jwk
@@ -698,6 +707,8 @@ secrets:
     file: ./docker/secrets/s3_access_key
   s3_secret_key:
     file: ./docker/secrets/s3_secret_key
+  metrics_password:
+    file: ./docker/secrets/metrics_password
   # Keys and rendered broker configuration.
   jwt_key:
     file: ./docker/secrets/jwt.jwk

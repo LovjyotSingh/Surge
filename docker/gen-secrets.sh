@@ -8,7 +8,8 @@
 #                                         redis_{booking,gateway}_password, rabbit_{admin,booking,notification}_password,
 #                                         kafka_{admin,booking,catalog,notification}_password, elastic_password,
 #                                         elasticsearch_catalog_password, eureka_password, config_password,
-#                                         surge_admin_password, surge_ticket_qr_key, s3_access_key, s3_secret_key.
+#                                         surge_admin_password, surge_ticket_qr_key, s3_access_key, s3_secret_key,
+#                                         metrics_password (what Prometheus scrapes /actuator/prometheus with).
 #                                         compose.yaml mounts each one only where it is used, at
 #                                         /run/secrets/env/<VARIABLE>, never as an environment variable (which
 #                                         docker inspect would show).
@@ -79,7 +80,7 @@ passwords="mysql_root_password mysql_auth_password mysql_booking_password mysql_
 mysql_notification_password redis_booking_password redis_gateway_password rabbit_admin_password
 rabbit_booking_password rabbit_notification_password kafka_admin_password kafka_booking_password
 kafka_catalog_password kafka_notification_password elastic_password elasticsearch_catalog_password eureka_password
-config_password surge_admin_password surge_ticket_qr_key s3_access_key s3_secret_key"
+config_password surge_admin_password surge_ticket_qr_key s3_access_key s3_secret_key metrics_password"
 # Written once, then only by you (see "Provider secrets" above).
 provider_secrets="s3_access_key s3_secret_key"
 # The .env lines this script owns; every other line of an existing .env is kept.
@@ -199,6 +200,11 @@ if [ "$force" -ne 1 ] && [ -f "$env_file" ] && grep -q '^MYSQL_ROOT_PASSWORD=' "
     # A .env from before S10: move each password into its file, unchanged, so the running stack keeps working.
     for name in $passwords; do
         [ ! -e "$secrets/$name" ] || continue
+        if [ "$name" = metrics_password ]; then
+            # new after S10: there is no old value to move
+            write_password "$name" "$(openssl rand -hex 24)"
+            continue
+        fi
         var=$(upper "$name")
         value=$(env_value "$var")
         if [ -z "$value" ]; then

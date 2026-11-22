@@ -1,6 +1,8 @@
 package dev.surge.common.security;
 
 import jakarta.servlet.DispatcherType;
+import jakarta.servlet.http.HttpServletRequest;
+import java.util.List;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.boot.autoconfigure.AutoConfiguration;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnClass;
@@ -10,23 +12,33 @@ import org.springframework.boot.context.properties.EnableConfigurationProperties
 import org.springframework.context.annotation.Bean;
 import org.springframework.core.env.Environment;
 import org.springframework.core.io.ResourceLoader;
+import org.springframework.security.authentication.AuthenticationManager;
+import org.springframework.security.authentication.BadCredentialsException;
+import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
 import org.springframework.security.config.annotation.web.builders.HttpSecurity;
 import org.springframework.security.config.annotation.web.configuration.EnableWebSecurity;
 import org.springframework.security.config.annotation.web.configurers.AbstractHttpConfigurer;
 import org.springframework.security.config.http.SessionCreationPolicy;
+import org.springframework.security.core.authority.SimpleGrantedAuthority;
 import org.springframework.security.oauth2.jwt.JwtDecoder;
 import org.springframework.security.oauth2.server.resource.web.BearerTokenResolver;
+import org.springframework.security.oauth2.server.resource.web.authentication.BearerTokenAuthenticationFilter;
 import org.springframework.security.web.SecurityFilterChain;
+import org.springframework.security.web.authentication.www.BasicAuthenticationFilter;
+import org.springframework.security.web.servlet.util.matcher.PathPatternRequestMatcher;
+import org.springframework.security.web.util.matcher.RequestMatcher;
 
 /**
  * The zero-trust chain every servlet service gets once it adds the security starters and sets
- * {@code surge.internal-identity.enforce=true}: stateless, no CSRF/session/form/basic login, and every request needs
+ * {@code surge.internal-identity.enforce=true}: stateless, no CSRF/session/form login, and every request needs
  * a verified {@code X-Surge-Identity} (the gateway sends an anonymous one for public routes). {@code Authorization}
- * and {@code X-User-*} are never read. Rules:
+ * and {@code X-User-*} are never read, with one exception: HTTP Basic, read on {@code /actuator/**} only and
+ * authenticating only the {@link MetricsScrapeUser}. Rules:
  * <ol>
  *   <li>{@code /actuator/health/**} open, and error dispatches open (they only render an already-decided error);</li>
- *   <li>every other {@code /actuator/**} endpoint denied ({@code info}, {@code prometheus}: phase 3 adds a scrape
- *       identity);</li>
+ *   <li>{@code /actuator/prometheus} only for the scrape user (role {@value MetricsScrapeUser#ROLE}, which no other
+ *       rule accepts; and no identity token satisfies this rule);</li>
+ *   <li>every other {@code /actuator/**} endpoint denied, the scrape user included;</li>
  *   <li>every {@link SurgeAccessRules} bean, in order;</li>
  *   <li>anything else: denied, whoever asks (deny by default). A path or method no rule names, such as
  *       {@code HEAD}/{@code OPTIONS} on a GET-only rule, is 401/403 here and never reaches MVC.</li>
@@ -66,9 +78,15 @@ public class InternalSecurityAutoConfiguration {
         return new InternalJwtDecoder(verifier);
     }
 
+    /** Refuses to start in prod with a configured password shorter than 24 characters (see the class). */
+    @Bean
+    MetricsScrapeUser metricsScrapeUser(Environment environment) {
+        return MetricsScrapeUser.from(environment);
+    }
+
     @Bean
     SecurityFilterChain internalIdentitySecurityFilterChain(HttpSecurity http, InternalJwtDecoder decoder,
-            ObjectProvider<SurgeAccessRules> accessRules) throws Exception {
+            ObjectProvider<SurgeAccessRules> accessRules, MetricsScrapeUser scrapeUser) throws Exception {
         InternalSecurityProblemHandlers problems = new InternalSecurityProblemHandlers();
         return http
                 .csrf(AbstractHttpConfigurer::disable)
@@ -84,14 +102,50 @@ public class InternalSecurityAutoConfiguration {
                         .accessDeniedHandler(problems)
                         .jwt(jwt -> jwt.decoder(decoder).jwtAuthenticationConverter(
                                 new InternalIdentityAuthenticationConverter(decoder.verifier().audience()))))
+                // HTTP Basic is not enabled as a login: this filter reads it on /actuator/** only, for the scrape user
+                .addFilterAfter(new ScrapeBasicAuthenticationFilter(scrapeUser, problems),
+                        BearerTokenAuthenticationFilter.class)
                 .authorizeHttpRequests(rules -> {
                     rules.dispatcherTypeMatchers(DispatcherType.ERROR).permitAll();
                     rules.requestMatchers("/actuator/health", "/actuator/health/**").permitAll();
-                    // info, prometheus and anything else exposed: no caller yet (phase 3 adds a scrape identity)
+                    rules.requestMatchers("/actuator/prometheus").hasRole(MetricsScrapeUser.ROLE);
+                    // info and anything else exposed: no caller, the scrape user included
                     rules.requestMatchers("/actuator", "/actuator/**").denyAll();
                     accessRules.orderedStream().forEach(r -> r.configure(rules));
                     rules.anyRequest().denyAll();
                 })
                 .build();
+    }
+
+    /**
+     * HTTP Basic for {@link MetricsScrapeUser}, applied to {@code /actuator/**} requests only. A wrong password is
+     * 401 through the problem handler; a right one earns the {@code METRICS} authority and nothing else (no identity,
+     * so every identity-based rule still refuses it).
+     */
+    static final class ScrapeBasicAuthenticationFilter extends BasicAuthenticationFilter {
+
+        private static final RequestMatcher ACTUATOR = PathPatternRequestMatcher.withDefaults().matcher("/actuator/**");
+
+        ScrapeBasicAuthenticationFilter(MetricsScrapeUser scrapeUser, InternalSecurityProblemHandlers problems) {
+            super(authenticationManager(scrapeUser), problems);
+        }
+
+        private static AuthenticationManager authenticationManager(MetricsScrapeUser scrapeUser) {
+            return authentication -> {
+                Object credentials = authentication.getCredentials();
+                if (!(authentication instanceof UsernamePasswordAuthenticationToken)
+                        || !scrapeUser.matches(authentication.getName(),
+                                credentials == null ? null : credentials.toString())) {
+                    throw new BadCredentialsException("Bad credentials");
+                }
+                return UsernamePasswordAuthenticationToken.authenticated(authentication.getName(), null,
+                        List.of(new SimpleGrantedAuthority("ROLE_" + MetricsScrapeUser.ROLE)));
+            };
+        }
+
+        @Override
+        protected boolean shouldNotFilter(HttpServletRequest request) {
+            return !ACTUATOR.matches(request);
+        }
     }
 }

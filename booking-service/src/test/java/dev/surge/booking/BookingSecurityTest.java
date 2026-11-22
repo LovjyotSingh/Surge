@@ -165,7 +165,7 @@ class BookingSecurityTest {
         mvc.perform(get("/actuator/health")).andExpect(status().isOk());
         mvc.perform(get("/actuator/prometheus")).andExpect(status().isUnauthorized());
         mvc.perform(get("/actuator/info")).andExpect(status().isUnauthorized());
-        // denied with any token too, until phase 3 adds a scrape identity
+        // an identity token is no scrape user: only HTTP Basic for the scrape user opens prometheus (PrometheusScrapeTest)
         mvc.perform(get("/actuator/prometheus").with(Identity.admin())).andExpect(status().isForbidden());
         mvc.perform(get("/actuator/info").with(Identity.admin())).andExpect(status().isForbidden());
     }

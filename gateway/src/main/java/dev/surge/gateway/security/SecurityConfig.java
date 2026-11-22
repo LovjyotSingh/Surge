@@ -1,6 +1,7 @@
 package dev.surge.gateway.security;
 
 import com.nimbusds.jose.jwk.JWKSet;
+import dev.surge.common.security.MetricsScrapeUser;
 import dev.surge.gateway.error.SecurityProblemHandlers;
 import java.time.Clock;
 import java.time.Duration;
@@ -11,8 +12,13 @@ import org.springframework.beans.factory.annotation.Value;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.core.convert.converter.Converter;
+import org.springframework.core.env.Environment;
 import org.springframework.http.HttpMethod;
+import org.springframework.security.authentication.BadCredentialsException;
+import org.springframework.security.authentication.ReactiveAuthenticationManager;
+import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
 import org.springframework.security.config.annotation.web.reactive.EnableWebFluxSecurity;
+import org.springframework.security.config.web.server.SecurityWebFiltersOrder;
 import org.springframework.security.config.web.server.ServerHttpSecurity;
 import org.springframework.security.core.GrantedAuthority;
 import org.springframework.security.core.authority.SimpleGrantedAuthority;
@@ -29,8 +35,12 @@ import org.springframework.security.oauth2.jwt.NimbusReactiveJwtDecoder;
 import org.springframework.security.oauth2.jwt.ReactiveJwtDecoder;
 import org.springframework.security.oauth2.server.resource.authentication.ReactiveJwtAuthenticationConverter;
 import org.springframework.security.web.server.SecurityWebFilterChain;
+import org.springframework.security.web.server.authentication.AuthenticationWebFilter;
+import org.springframework.security.web.server.authentication.ServerAuthenticationEntryPointFailureHandler;
+import org.springframework.security.web.server.authentication.ServerHttpBasicAuthenticationConverter;
 import org.springframework.security.web.server.context.NoOpServerSecurityContextRepository;
 import org.springframework.security.web.server.savedrequest.NoOpServerRequestCache;
+import org.springframework.security.web.server.util.matcher.ServerWebExchangeMatchers;
 import org.springframework.http.client.reactive.ReactorClientHttpConnector;
 import org.springframework.web.reactive.function.client.WebClient;
 import reactor.core.publisher.Flux;
@@ -42,6 +52,8 @@ import reactor.netty.http.client.HttpClient;
  *
  * <pre>
  * /actuator/health(/**)                       public
+ * /actuator/prometheus                        METRICS (HTTP Basic, the scrape user only: MetricsScrapeUser)
+ * /actuator/** (anything else)                deny    (the scrape user included)
  * /api/&#42;/admin/**                           ADMIN   (auth, payments, bookings, catalog, notifications)
  * /api/payments/**                            deny    (PathGuardFilter answers 404 before this point)
  * /api/auth/me                                USER
@@ -66,9 +78,15 @@ class SecurityConfig {
     /** Email verification; RouteConfig gives both paths their own rate-limited routes to auth. */
     static final String VERIFY = "/api/auth/verify";
 
+    /** Refuses to start in prod with a configured password shorter than 24 characters. */
+    @Bean
+    MetricsScrapeUser metricsScrapeUser(Environment environment) {
+        return MetricsScrapeUser.from(environment);
+    }
+
     @Bean
     SecurityWebFilterChain securityWebFilterChain(ServerHttpSecurity http, SecurityProblemHandlers problems,
-            ReactiveJwtDecoder decoder) {
+            ReactiveJwtDecoder decoder, MetricsScrapeUser scrapeUser) {
         ReactiveJwtAuthenticationConverter converter = new ReactiveJwtAuthenticationConverter();
         converter.setJwtGrantedAuthoritiesConverter(rolesToAuthorities());
 
@@ -79,9 +97,13 @@ class SecurityConfig {
                 .logout(ServerHttpSecurity.LogoutSpec::disable)
                 .requestCache(cache -> cache.requestCache(NoOpServerRequestCache.getInstance()))
                 .securityContextRepository(NoOpServerSecurityContextRepository.getInstance())
+                // Basic is no login: this filter reads it on /actuator/** only, and only for the scrape user
+                .addFilterAt(scrapeBasicFilter(scrapeUser, problems), SecurityWebFiltersOrder.HTTP_BASIC)
                 .exceptionHandling(ex -> ex.authenticationEntryPoint(problems).accessDeniedHandler(problems))
                 .authorizeExchange(auth -> auth
                         .pathMatchers("/actuator/health", "/actuator/health/**").permitAll()
+                        .pathMatchers("/actuator/prometheus").hasRole(MetricsScrapeUser.ROLE)
+                        // every other actuator path falls to anyExchange().denyAll(), the scrape user included
                         .pathMatchers("/api/*/admin", "/api/*/admin/**").hasRole("ADMIN")
                         .pathMatchers("/api/payments", "/api/payments/**").denyAll()
                         .pathMatchers("/api/auth/me", "/api/auth/me/**").hasRole("USER")
@@ -103,6 +125,30 @@ class SecurityConfig {
                         .accessDeniedHandler(problems)
                         .jwt(jwt -> jwt.jwtDecoder(decoder).jwtAuthenticationConverter(converter)))
                 .build();
+    }
+
+    /**
+     * HTTP Basic for {@link MetricsScrapeUser} on {@code /actuator/**} requests only. A wrong password is 401 through
+     * the problem handler; a right one earns the {@code METRICS} authority and nothing else (no JWT, no role a route
+     * rule accepts).
+     */
+    static AuthenticationWebFilter scrapeBasicFilter(MetricsScrapeUser scrapeUser, SecurityProblemHandlers problems) {
+        ReactiveAuthenticationManager manager = authentication -> {
+            Object credentials = authentication.getCredentials();
+            if (!(authentication instanceof UsernamePasswordAuthenticationToken)
+                    || !scrapeUser.matches(authentication.getName(),
+                            credentials == null ? null : credentials.toString())) {
+                return Mono.error(new BadCredentialsException("Bad credentials"));
+            }
+            return Mono.just(UsernamePasswordAuthenticationToken.authenticated(authentication.getName(), null,
+                    List.of(new SimpleGrantedAuthority("ROLE_" + MetricsScrapeUser.ROLE))));
+        };
+        AuthenticationWebFilter filter = new AuthenticationWebFilter(manager);
+        filter.setServerAuthenticationConverter(new ServerHttpBasicAuthenticationConverter());
+        filter.setRequiresAuthenticationMatcher(ServerWebExchangeMatchers.pathMatchers("/actuator/**"));
+        filter.setAuthenticationFailureHandler(new ServerAuthenticationEntryPointFailureHandler(problems));
+        filter.setSecurityContextRepository(NoOpServerSecurityContextRepository.getInstance());
+        return filter;
     }
 
     /**
