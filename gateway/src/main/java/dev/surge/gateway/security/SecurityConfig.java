@@ -52,7 +52,7 @@ import reactor.netty.http.client.HttpClient;
  *
  * <pre>
  * /actuator/health(/**)                       public
- * /actuator/prometheus                        METRICS (HTTP Basic, the scrape user only: MetricsScrapeUser)
+ * /actuator/prometheus                        authority metrics:scrape (HTTP Basic, the scrape user only)
  * /actuator/** (anything else)                deny    (the scrape user included)
  * /api/&#42;/admin/**                           ADMIN   (auth, payments, bookings, catalog, notifications)
  * /api/payments/**                            deny    (PathGuardFilter answers 404 before this point)
@@ -102,7 +102,7 @@ class SecurityConfig {
                 .exceptionHandling(ex -> ex.authenticationEntryPoint(problems).accessDeniedHandler(problems))
                 .authorizeExchange(auth -> auth
                         .pathMatchers("/actuator/health", "/actuator/health/**").permitAll()
-                        .pathMatchers("/actuator/prometheus").hasRole(MetricsScrapeUser.ROLE)
+                        .pathMatchers("/actuator/prometheus").hasAuthority(MetricsScrapeUser.AUTHORITY)
                         // every other actuator path falls to anyExchange().denyAll(), the scrape user included
                         .pathMatchers("/api/*/admin", "/api/*/admin/**").hasRole("ADMIN")
                         .pathMatchers("/api/payments", "/api/payments/**").denyAll()
@@ -129,7 +129,7 @@ class SecurityConfig {
 
     /**
      * HTTP Basic for {@link MetricsScrapeUser} on {@code /actuator/**} requests only. A wrong password is 401 through
-     * the problem handler; a right one earns the {@code METRICS} authority and nothing else (no JWT, no role a route
+     * the problem handler; a right one earns the {@code metrics:scrape} authority and nothing else (no JWT, no role a route
      * rule accepts).
      */
     static AuthenticationWebFilter scrapeBasicFilter(MetricsScrapeUser scrapeUser, SecurityProblemHandlers problems) {
@@ -141,7 +141,7 @@ class SecurityConfig {
                 return Mono.error(new BadCredentialsException("Bad credentials"));
             }
             return Mono.just(UsernamePasswordAuthenticationToken.authenticated(authentication.getName(), null,
-                    List.of(new SimpleGrantedAuthority("ROLE_" + MetricsScrapeUser.ROLE))));
+                    List.of(new SimpleGrantedAuthority(MetricsScrapeUser.AUTHORITY))));
         };
         AuthenticationWebFilter filter = new AuthenticationWebFilter(manager);
         filter.setServerAuthenticationConverter(new ServerHttpBasicAuthenticationConverter());

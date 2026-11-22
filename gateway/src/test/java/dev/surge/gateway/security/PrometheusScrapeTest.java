@@ -79,6 +79,17 @@ class PrometheusScrapeTest extends GatewayTestBase {
     }
 
     @Test
+    void aUserTokenCarryingTheRoleMetricsIsNotTheScrapeUser() {
+        // a role name is not the scrape authentication: only HTTP Basic for the scrape user earns it
+        client.get().uri("/actuator/prometheus")
+                .header(HttpHeaders.AUTHORIZATION, bearer(tokenWithRoles("u-m", java.util.List.of("METRICS"))))
+                .exchange().expectStatus().isForbidden();
+        client.get().uri("/actuator/prometheus")
+                .header(HttpHeaders.AUTHORIZATION, bearer(tokenWithRoles("u-m", java.util.List.of("USER", "METRICS"))))
+                .exchange().expectStatus().isForbidden();
+    }
+
+    @Test
     void otherPathsKeepTheBearerChallenge() {
         for (String path : new String[] {"/api/bookings/holds", "/actuator/info"}) {
             client.get().uri(path).exchange().expectStatus().isUnauthorized()

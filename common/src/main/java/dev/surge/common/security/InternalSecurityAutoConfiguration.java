@@ -36,8 +36,8 @@ import org.springframework.security.web.util.matcher.RequestMatcher;
  * authenticating only the {@link MetricsScrapeUser}. Rules:
  * <ol>
  *   <li>{@code /actuator/health/**} open, and error dispatches open (they only render an already-decided error);</li>
- *   <li>{@code /actuator/prometheus} only for the scrape user (role {@value MetricsScrapeUser#ROLE}, which no other
- *       rule accepts; and no identity token satisfies this rule);</li>
+ *   <li>{@code /actuator/prometheus} only for the scrape user: it needs the authority {@value MetricsScrapeUser#AUTHORITY},
+ *       which only HTTP Basic for the scrape user grants (role converters cannot produce it, so no token has it);</li>
  *   <li>every other {@code /actuator/**} endpoint denied, the scrape user included;</li>
  *   <li>every {@link SurgeAccessRules} bean, in order;</li>
  *   <li>anything else: denied, whoever asks (deny by default). A path or method no rule names, such as
@@ -108,7 +108,7 @@ public class InternalSecurityAutoConfiguration {
                 .authorizeHttpRequests(rules -> {
                     rules.dispatcherTypeMatchers(DispatcherType.ERROR).permitAll();
                     rules.requestMatchers("/actuator/health", "/actuator/health/**").permitAll();
-                    rules.requestMatchers("/actuator/prometheus").hasRole(MetricsScrapeUser.ROLE);
+                    rules.requestMatchers("/actuator/prometheus").hasAuthority(MetricsScrapeUser.AUTHORITY);
                     // info and anything else exposed: no caller, the scrape user included
                     rules.requestMatchers("/actuator", "/actuator/**").denyAll();
                     accessRules.orderedStream().forEach(r -> r.configure(rules));
@@ -119,7 +119,7 @@ public class InternalSecurityAutoConfiguration {
 
     /**
      * HTTP Basic for {@link MetricsScrapeUser}, applied to {@code /actuator/**} requests only. A wrong password is
-     * 401 through the problem handler; a right one earns the {@code METRICS} authority and nothing else (no identity,
+     * 401 through the problem handler; a right one earns the {@code metrics:scrape} authority and nothing else (no identity,
      * so every identity-based rule still refuses it).
      */
     static final class ScrapeBasicAuthenticationFilter extends BasicAuthenticationFilter {
@@ -139,7 +139,7 @@ public class InternalSecurityAutoConfiguration {
                     throw new BadCredentialsException("Bad credentials");
                 }
                 return UsernamePasswordAuthenticationToken.authenticated(authentication.getName(), null,
-                        List.of(new SimpleGrantedAuthority("ROLE_" + MetricsScrapeUser.ROLE)));
+                        List.of(new SimpleGrantedAuthority(MetricsScrapeUser.AUTHORITY)));
             };
         }
 

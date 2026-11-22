@@ -10,12 +10,16 @@ import org.springframework.core.env.Environment;
  * {@code SURGE_METRICS_USER}, default {@value #DEFAULT_USER}) and password {@code surge.metrics.password} (env
  * {@code METRICS_PASSWORD}, a secret file). With no password configured it matches nothing, so the endpoint stays
  * denied to everyone. In {@code SURGE_ENV=prod} a configured password shorter than {@value #MIN_PASSWORD_LENGTH}
- * characters refuses startup; the message names the variable, never a value. It authenticates only; the role it earns
- * ({@value #ROLE}) is accepted on that one path and no other.
+ * characters refuses startup; the message names the variable, never a value. It authenticates only; the authority it earns
+ * ({@value #AUTHORITY}) is accepted on that one path and no other.
  */
 public final class MetricsScrapeUser {
 
-    public static final String ROLE = "METRICS";
+    /**
+     * The authority only the scrape authentication carries. Role converters can only produce {@code ROLE_<A-Z_>}, so a
+     * token can never carry it: a lower-case name with a colon is rejected as a role.
+     */
+    public static final String AUTHORITY = "metrics:scrape";
     public static final String DEFAULT_USER = "prometheus";
     static final int MIN_PASSWORD_LENGTH = 24;
 

@@ -39,6 +39,13 @@ class MetricsScrapeUserTest {
     }
 
     @Test
+    void theAuthorityCanNeverComeFromARoleClaim() {
+        // role converters produce ROLE_<A-Z_>; this name has no such form, so no token can carry it
+        assertThat(MetricsScrapeUser.AUTHORITY).doesNotStartWith("ROLE_").doesNotMatch("^[A-Z][A-Z_]{0,31}$");
+        assertThat("ROLE_" + MetricsScrapeUser.AUTHORITY).doesNotMatch("^ROLE_[A-Z][A-Z_]{0,31}$");
+    }
+
+    @Test
     void noPasswordConfiguredMatchesNothing() {
         for (String unset : new String[] {null, "", "   "}) {
             MetricsScrapeUser user = MetricsScrapeUser.from(env(unset));

@@ -84,6 +84,15 @@ class PrometheusScrapeTest {
     }
 
     @Test
+    void anIdentityCarryingTheRoleMetricsIsNotTheScrapeUser() throws Exception {
+        // a role name is not the scrape authentication: only HTTP Basic for the scrape user earns it
+        mvc.perform(get("/actuator/prometheus").with(Identity.userWithRoles("u-m", "METRICS")))
+                .andExpect(status().isForbidden());
+        mvc.perform(get("/actuator/prometheus").with(Identity.userWithRoles("u-m", "USER", "METRICS", "ADMIN")))
+                .andExpect(status().isForbidden());
+    }
+
+    @Test
     void otherPathsNeverChallengeForBasic() throws Exception {
         mvc.perform(get("/api/bookings/events")).andExpect(status().isUnauthorized())
                 .andExpect(jsonPath("$.detail").value("A valid internal identity token is required"))
