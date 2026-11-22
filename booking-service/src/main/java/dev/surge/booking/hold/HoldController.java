@@ -1,6 +1,7 @@
 package dev.surge.booking.hold;
 
 import dev.surge.booking.error.RateLimitedException;
+import dev.surge.booking.metrics.BookingMetrics;
 import dev.surge.booking.ratelimit.RateDecision;
 import dev.surge.booking.ratelimit.RateLimitProperties;
 import dev.surge.booking.ratelimit.RateLimiter;
@@ -20,8 +21,11 @@ public class HoldController {
     private final HoldService service;
     private final RateLimiter rateLimiter;
     private final RateLimitProperties.Bucket holdLimit;
+    private final BookingMetrics metrics;
 
-    public HoldController(HoldService service, RateLimiter rateLimiter, RateLimitProperties props) {
+    public HoldController(HoldService service, RateLimiter rateLimiter, RateLimitProperties props,
+                          BookingMetrics metrics) {
+        this.metrics = metrics;
         this.service = service;
         this.rateLimiter = rateLimiter;
         this.holdLimit = props.holds();
@@ -39,6 +43,7 @@ public class HoldController {
         RateDecision d = rateLimiter.tryConsume(RedisKeys.holdRate(userId), holdLimit.capacity(),
                 holdLimit.refillPerSecond());
         if (!d.allowed()) {
+            metrics.holdConflict("rate-limited");
             throw new RateLimitedException(d.retryAfterSeconds());
         }
         return service.hold(userId, request.eventId(), request.seatIds());

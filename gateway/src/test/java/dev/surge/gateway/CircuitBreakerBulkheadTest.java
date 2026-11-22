@@ -139,6 +139,19 @@ class CircuitBreakerBulkheadTest extends GatewayTestBase {
                 .contentType(MediaType.APPLICATION_JSON).bodyValue("{\"eventId\":1,\"seatIds\":[1]}").exchange();
     }
 
+    /** The dashboards' breaker and bulkhead panels: the Spring Cloud CircuitBreaker wiring already binds both. */
+    @Test
+    void virtualThreadAndBreakerMetricsAreExported() {
+        hold("u-metrics-0").expectStatus().isOk(); // a breaker and its bulkhead exist from the first call through it
+        String basic = "Basic " + java.util.Base64.getEncoder().encodeToString(
+                ("prometheus:" + dev.surge.gateway.support.IntegrationTest.METRICS_PASSWORD)
+                        .getBytes(java.nio.charset.StandardCharsets.UTF_8));
+        String body = client.get().uri("/actuator/prometheus").header(HttpHeaders.AUTHORIZATION, basic).exchange()
+                .expectStatus().isOk().expectBody(String.class).returnResult().getResponseBody();
+        assertThat(body).contains("jvm_threads_virtual").contains("resilience4j_circuitbreaker_state")
+                .contains("resilience4j_bulkhead_available_concurrent_calls");
+    }
+
     @Test
     void bookingAndCatalogHaveTheirOwnLimitsAndNeverWait() {
         // The provider creates a breaker's bulkhead on the first call through it.

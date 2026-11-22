@@ -10,14 +10,17 @@ import dev.surge.booking.event.SeatState;
 import dev.surge.booking.event.SeatStatus;
 import dev.surge.booking.hold.ActiveHold;
 import dev.surge.booking.hold.HoldStore;
+import dev.surge.booking.metrics.BookingMetrics;
 import dev.surge.booking.inventory.EventInventory;
 import dev.surge.booking.inventory.InventoryCache;
 import dev.surge.booking.payment.InDoubtPayments;
 import dev.surge.booking.payment.PaymentGateway;
 import dev.surge.booking.payment.PaymentInDoubtException;
 import dev.surge.booking.payment.PaymentRequest;
+import dev.surge.booking.payment.PaymentUnavailableException;
 import dev.surge.booking.payment.PaymentResult;
 import dev.surge.booking.stream.SeatEventPublisher;
+import io.micrometer.core.instrument.Timer;
 import java.math.BigDecimal;
 import java.time.Clock;
 import java.time.Instant;
@@ -52,10 +55,12 @@ public class CheckoutService {
     private final SeatEventPublisher publisher;
     private final Clock clock;
     private final InDoubtPayments inDoubt;
+    private final BookingMetrics metrics;
 
     public CheckoutService(IdempotencyStore idempotency, HoldStore holds, InventoryCache inventory,
                            PaymentGateway payments, OrderWriter writer, OrderReader reader, SeatRepository seats,
-                           SeatEventPublisher publisher, Clock clock, InDoubtPayments inDoubt) {
+                           SeatEventPublisher publisher, Clock clock, InDoubtPayments inDoubt,
+                           BookingMetrics metrics) {
         this.idempotency = idempotency;
         this.holds = holds;
         this.inventory = inventory;
@@ -66,9 +71,32 @@ public class CheckoutService {
         this.publisher = publisher;
         this.clock = clock;
         this.inDoubt = inDoubt;
+        this.metrics = metrics;
     }
 
+    /** Times the whole checkout by outcome and counts a newly confirmed order (a replay is not a new order). */
     public CheckoutOutcome checkout(String userId, String idempotencyKey, String holdId) {
+        Timer.Sample sample = metrics.startCheckout();
+        String outcome = "error";
+        try {
+            CheckoutOutcome result = process(userId, idempotencyKey, holdId);
+            outcome = "confirmed";
+            if (!result.replayed()) {
+                metrics.orderConfirmed();
+            }
+            return result;
+        } catch (SeatConflictException | RequestInProgressException e) {
+            outcome = "conflict";
+            throw e;
+        } catch (PaymentFailedException | PaymentUnavailableException e) {
+            outcome = "payment_failed";
+            throw e;
+        } finally {
+            metrics.stopCheckout(sample, outcome);
+        }
+    }
+
+    private CheckoutOutcome process(String userId, String idempotencyKey, String holdId) {
         Optional<OrderResponse> previous = claim(userId, idempotencyKey);
         if (previous.isPresent()) {
             return new CheckoutOutcome(previous.get(), true);
