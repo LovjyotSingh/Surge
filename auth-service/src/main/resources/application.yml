@@ -100,6 +100,19 @@ management:
     web:
       exposure:
         include: health,prometheus
+  # Traces (Micrometer Tracing over OpenTelemetry). The same block in every service's application.yml.
+  tracing:
+    sampling:
+      # Share of traces recorded and sent to Zipkin. Unsampled requests still propagate traceparent and log traceId.
+      probability: ${SURGE_TRACING_SAMPLING:0.1}
+    propagation:
+      # W3C Trace Context (traceparent) in and out, nothing else (no B3).
+      type: w3c
+    export:
+      zipkin:
+        # e.g. http://zipkin:9411/api/v2/spans. Blank = nothing exported (common's ZipkinExportGate); spans are batched
+        # and sent in the background, so a Zipkin that is down or slow never holds up a request.
+        endpoint: ${SURGE_ZIPKIN_ENDPOINT:}
 
 logging:
   level:

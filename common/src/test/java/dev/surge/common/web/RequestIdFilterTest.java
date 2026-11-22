@@ -2,12 +2,22 @@ package dev.surge.common.web;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
+import io.micrometer.common.KeyValue;
+import io.micrometer.observation.Observation;
+import io.micrometer.observation.ObservationHandler;
+import io.micrometer.observation.ObservationRegistry;
+import jakarta.servlet.http.HttpServlet;
+import jakarta.servlet.http.HttpServletRequest;
+import jakarta.servlet.http.HttpServletResponse;
+import java.util.List;
+import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.atomic.AtomicReference;
 import org.junit.jupiter.api.Test;
 import org.slf4j.MDC;
 import org.springframework.mock.web.MockFilterChain;
 import org.springframework.mock.web.MockHttpServletRequest;
 import org.springframework.mock.web.MockHttpServletResponse;
+import org.springframework.web.filter.ServerHttpObservationFilter;
 
 class RequestIdFilterTest {
 
@@ -68,6 +78,44 @@ class RequestIdFilterTest {
             assertThat(response.getHeader("X-Request-Id")).as(unsafe).matches(UUID_REGEX);
             assertThat(seen.get()).as(unsafe).matches(UUID_REGEX);
         }
+    }
+
+    /**
+     * Behind Boot's {@link ServerHttpObservationFilter} (as registered: it runs first), the request's observation
+     * carries the id as the high-cardinality key value {@code request.id}: a span tag, never a metric tag.
+     */
+    @Test
+    void tagsTheRequestObservationWithTheIdAsAHighCardinalityValue() throws Exception {
+        List<Observation.Context> stopped = new CopyOnWriteArrayList<>();
+        ObservationRegistry registry = ObservationRegistry.create();
+        registry.observationConfig().observationHandler(new ObservationHandler<>() {
+            @Override
+            public boolean supportsContext(Observation.Context context) {
+                return true;
+            }
+
+            @Override
+            public void onStop(Observation.Context context) {
+                stopped.add(context);
+            }
+        });
+        HttpServlet endpoint = new HttpServlet() {
+            @Override
+            protected void service(HttpServletRequest request, HttpServletResponse response) {
+                response.setStatus(200);
+            }
+        };
+        var request = new MockHttpServletRequest("GET", "/x");
+        request.addHeader("X-Request-Id", "rid-obs-1");
+
+        new MockFilterChain(endpoint, new ServerHttpObservationFilter(registry), filter)
+                .doFilter(request, new MockHttpServletResponse());
+
+        assertThat(stopped).singleElement().satisfies(context -> {
+            assertThat(context.getHighCardinalityKeyValue("request.id")).isEqualTo(KeyValue.of("request.id",
+                    "rid-obs-1"));
+            assertThat(context.getLowCardinalityKeyValue("request.id")).isNull();
+        });
     }
 
     @Test

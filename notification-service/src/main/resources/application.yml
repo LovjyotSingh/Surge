@@ -27,8 +27,13 @@ spring:
     password: ${RABBIT_PASSWORD:guest}
     virtual-host: ${RABBIT_VHOST:/}
     connection-timeout: 5s
+    # Traces: a consumed ticket job continues the publisher's trace. The template's flag covers any future send through
+    # it; the DLQ move (messaging/DlqOperations) publishes on a raw channel and keeps the message's own traceparent.
+    template:
+      observation-enabled: true
     listener:
       simple:
+        observation-enabled: true
         concurrency: 2
         max-concurrency: 4
         prefetch: 5
@@ -55,6 +60,12 @@ spring:
     producer:
       # Only used to dead-letter poison audit records (orders.v1.audit.DLT).
       acks: all
+    # Traces: a consumed record continues the sender's trace (the audit listener's own container factory applies this
+    # through Boot's configurer, AuditKafkaConfig); a dead-lettered one carries it on.
+    template:
+      observation-enabled: true
+    listener:
+      observation-enabled: true
   mail:
     # Mailpit locally: no auth, no TLS. compose.prod.yaml sets a real provider (MAIL_PASSWORD from a secret file) with
     # SMTP AUTH and STARTTLS required; a public deployment refuses to start without them (common's MailSettings).
@@ -151,6 +162,19 @@ management:
     web:
       exposure:
         include: health,prometheus
+  # Traces (Micrometer Tracing over OpenTelemetry). The same block in every service's application.yml.
+  tracing:
+    sampling:
+      # Share of traces recorded and sent to Zipkin. Unsampled requests still propagate traceparent and log traceId.
+      probability: ${SURGE_TRACING_SAMPLING:0.1}
+    propagation:
+      # W3C Trace Context (traceparent) in and out, nothing else (no B3).
+      type: w3c
+    export:
+      zipkin:
+        # e.g. http://zipkin:9411/api/v2/spans. Blank = nothing exported (common's ZipkinExportGate); spans are batched
+        # and sent in the background, so a Zipkin that is down or slow never holds up a request.
+        endpoint: ${SURGE_ZIPKIN_ENDPOINT:}
 
 logging:
   level:

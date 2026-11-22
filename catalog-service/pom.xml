@@ -72,6 +72,35 @@
             <groupId>io.micrometer</groupId>
             <artifactId>micrometer-java21</artifactId>
         </dependency>
+        <!-- Traces: Micrometer Tracing over OpenTelemetry (W3C traceparent), sent to Zipkin when SURGE_ZIPKIN_ENDPOINT is
+             set. Boot 4.0 has no starter for OpenTelemetry + Zipkin (spring-boot-starter-zipkin is Brave,
+             spring-boot-starter-opentelemetry is OTLP), so these are the four modules its tracing docs list for it.
+             Versions from the Spring Boot BOM. -->
+        <dependency>
+            <groupId>org.springframework.boot</groupId>
+            <artifactId>spring-boot-micrometer-tracing-opentelemetry</artifactId>
+        </dependency>
+        <dependency>
+            <groupId>io.micrometer</groupId>
+            <artifactId>micrometer-tracing-bridge-otel</artifactId>
+        </dependency>
+        <dependency>
+            <groupId>org.springframework.boot</groupId>
+            <artifactId>spring-boot-zipkin</artifactId>
+        </dependency>
+        <dependency>
+            <groupId>io.opentelemetry</groupId>
+            <artifactId>opentelemetry-exporter-zipkin</artifactId>
+            <exclusions>
+                <!-- Boot sends the spans with its own JDK HttpClient sender (spring-boot-zipkin). The exporter's
+                     default OkHttp 4 sender is never used, and its okhttp3 classes would clash with OkHttp 5
+                     (MockWebServer in the tests). -->
+                <exclusion>
+                    <groupId>io.zipkin.reporter2</groupId>
+                    <artifactId>zipkin-sender-okhttp3</artifactId>
+                </exclusion>
+            </exclusions>
+        </dependency>
 
         <dependency>
             <groupId>org.springframework.cloud</groupId>

@@ -1,5 +1,7 @@
 # SEC-27: springdoc only in SURGE_ENV=dev (dev.surge.common.security.DevOnlyApiDocs).
 # S10: passwords from compose secret files at /run/secrets/env/<VARIABLE> (dev.surge.common.security.SecretFiles).
+# Phase 3: no Zipkin endpoint = no Zipkin export (dev.surge.common.tracing.ZipkinExportGate).
 org.springframework.boot.EnvironmentPostProcessor=\
 dev.surge.common.security.DevOnlyApiDocs,\
-dev.surge.common.security.SecretFiles
+dev.surge.common.security.SecretFiles,\
+dev.surge.common.tracing.ZipkinExportGate

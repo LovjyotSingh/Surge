@@ -55,6 +55,11 @@ spring:
       properties:
         enable.idempotence: true
         max.block.ms: 5000
+    # Traces: a sent record carries the sender's traceparent, a consumed one continues it.
+    template:
+      observation-enabled: true
+    listener:
+      observation-enabled: true
   rabbitmq:
     host: ${RABBIT_HOST:localhost}
     # SEC-05: this service's own RabbitMQ user. The defaults are a local broker's; SURGE_ENV=prod refuses guest.
@@ -66,6 +71,8 @@ spring:
     publisher-returns: true
     template:
       mandatory: true
+      # Traces: a published ticket job carries the publisher's traceparent (booking has no Rabbit listener).
+      observation-enabled: true
   data:
     redis:
       host: ${REDIS_HOST:localhost}
@@ -158,6 +165,19 @@ management:
     web:
       exposure:
         include: health,prometheus
+  # Traces (Micrometer Tracing over OpenTelemetry). The same block in every service's application.yml.
+  tracing:
+    sampling:
+      # Share of traces recorded and sent to Zipkin. Unsampled requests still propagate traceparent and log traceId.
+      probability: ${SURGE_TRACING_SAMPLING:0.1}
+    propagation:
+      # W3C Trace Context (traceparent) in and out, nothing else (no B3).
+      type: w3c
+    export:
+      zipkin:
+        # e.g. http://zipkin:9411/api/v2/spans. Blank = nothing exported (common's ZipkinExportGate); spans are batched
+        # and sent in the background, so a Zipkin that is down or slow never holds up a request.
+        endpoint: ${SURGE_ZIPKIN_ENDPOINT:}
 
 logging:
   level:

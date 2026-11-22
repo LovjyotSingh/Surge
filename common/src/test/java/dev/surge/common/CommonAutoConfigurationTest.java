@@ -2,11 +2,14 @@ package dev.surge.common;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
+import dev.surge.common.web.RequestIdFilter;
 import org.junit.jupiter.api.Test;
 import org.springframework.boot.autoconfigure.AutoConfigurations;
 import org.springframework.boot.test.context.runner.ApplicationContextRunner;
 import org.springframework.boot.test.context.runner.ReactiveWebApplicationContextRunner;
 import org.springframework.boot.test.context.runner.WebApplicationContextRunner;
+import org.springframework.boot.web.servlet.FilterRegistrationBean;
+import org.springframework.core.Ordered;
 
 /** The servlet-service guards in {@link CommonAutoConfiguration}, without a full service. */
 class CommonAutoConfigurationTest {
@@ -65,5 +68,19 @@ class CommonAutoConfigurationTest {
         new ApplicationContextRunner()
                 .withConfiguration(AutoConfigurations.of(CommonAutoConfiguration.class))
                 .withPropertyValues("surge.env=prod").run(context -> assertThat(context).hasNotFailed());
+    }
+
+    /**
+     * Boot registers its {@code ServerHttpObservationFilter} at {@code HIGHEST_PRECEDENCE + 1}
+     * ({@code WebMvcObservationAutoConfiguration}): the request-ID filter runs right after it, so the request's
+     * observation exists when the id is tagged on it, and still before everything else (Spring Security is at -100).
+     */
+    @Test
+    void theRequestIdFilterRunsJustAfterTheRequestObservationStarts() {
+        servlet.run(context -> {
+            FilterRegistrationBean<?> registration = context.getBean("requestIdFilter", FilterRegistrationBean.class);
+            assertThat(registration.getFilter()).isInstanceOf(RequestIdFilter.class);
+            assertThat(registration.getOrder()).isEqualTo(Ordered.HIGHEST_PRECEDENCE + 2);
+        });
     }
 }

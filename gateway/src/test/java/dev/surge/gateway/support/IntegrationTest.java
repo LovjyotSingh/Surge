@@ -27,6 +27,9 @@ import org.springframework.test.context.bean.override.mockito.MockitoSpyBean;
  *
  * <p>{@link TestClocks} adds the JWKS cache's {@code jwksClock} ({@link MutableClock}); nothing else in the gateway
  * takes a {@code Clock}.
+ *
+ * <p>Every request is traced (sampling 1.0) and its spans are kept in memory by {@link RecordedSpans}; the Zipkin
+ * endpoint stays blank, so nothing is exported (common's {@code ZipkinExportGate}).
  */
 @Target(ElementType.TYPE)
 @Retention(RetentionPolicy.RUNTIME)
@@ -34,10 +37,11 @@ import org.springframework.test.context.bean.override.mockito.MockitoSpyBean;
         "spring.cloud.config.enabled=false",
         "spring.cloud.gateway.server.webflux.httpclient.response-timeout=1500ms",
         "surge.security.trusted-proxies=127[.]0[.]0[.]1|0:0:0:0:0:0:0:1",
-        "surge.metrics.password=" + IntegrationTest.METRICS_PASSWORD})
+        "surge.metrics.password=" + IntegrationTest.METRICS_PASSWORD,
+        "management.tracing.sampling.probability=1.0"})
 @AutoConfigureWebTestClient
 @MockitoSpyBean(types = {ReactiveStringRedisTemplate.class, InternalTokenSigner.class})
-@Import({TestcontainersConfig.class, TestClocks.class})
+@Import({TestcontainersConfig.class, TestClocks.class, RecordedSpans.class})
 public @interface IntegrationTest {
 
     /** The scrape user's password for every test ({@code surge.metrics.password}); the user is the default. */
