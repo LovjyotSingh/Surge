@@ -24,6 +24,7 @@ import org.springframework.test.web.servlet.MockMvc;
 class PrometheusScrapeTest {
 
     private static final String PROBLEM = "https://surge.dev/problems/";
+    private static final String CHALLENGE = "Basic realm=\"metrics\"";
 
     @Autowired
     MockMvc mvc;
@@ -41,6 +42,8 @@ class PrometheusScrapeTest {
         mvc.perform(get("/actuator/prometheus")).andExpect(status().isUnauthorized())
                 .andExpect(header().string(HttpHeaders.CONTENT_TYPE, MediaType.APPLICATION_PROBLEM_JSON_VALUE))
                 .andExpect(jsonPath("$.type").value(PROBLEM + "unauthorized"))
+                .andExpect(header().string(HttpHeaders.WWW_AUTHENTICATE, CHALLENGE))
+                .andExpect(jsonPath("$.detail").value("Valid scrape credentials are required"))
                 .andExpect(jsonPath("$.requestId").isNotEmpty())
                 .andExpect(jsonPath("$.trace").doesNotExist());
     }
@@ -49,6 +52,8 @@ class PrometheusScrapeTest {
     void wrongPasswordIs401() throws Exception {
         mvc.perform(get("/actuator/prometheus").header(HttpHeaders.AUTHORIZATION,
                 basic("prometheus", IntegrationTest.METRICS_PASSWORD + "x"))).andExpect(status().isUnauthorized())
+                .andExpect(header().string(HttpHeaders.WWW_AUTHENTICATE, CHALLENGE))
+                .andExpect(jsonPath("$.detail").value("Valid scrape credentials are required"))
                 .andExpect(jsonPath("$.requestId").isNotEmpty());
         mvc.perform(get("/actuator/prometheus").header(HttpHeaders.AUTHORIZATION,
                 basic("someone", IntegrationTest.METRICS_PASSWORD))).andExpect(status().isUnauthorized());
@@ -76,6 +81,16 @@ class PrometheusScrapeTest {
                 .andExpect(status().isUnauthorized());
         // and a service identity is no scrape user
         mvc.perform(get("/actuator/prometheus").with(Identity.admin())).andExpect(status().isForbidden());
+    }
+
+    @Test
+    void otherPathsNeverChallengeForBasic() throws Exception {
+        mvc.perform(get("/api/bookings/events")).andExpect(status().isUnauthorized())
+                .andExpect(jsonPath("$.detail").value("A valid internal identity token is required"))
+                .andExpect(result -> org.assertj.core.api.Assertions
+                        .assertThat(result.getResponse().getHeader(HttpHeaders.WWW_AUTHENTICATE)).isNull());
+        mvc.perform(get("/actuator/info")).andExpect(status().isUnauthorized())
+                .andExpect(jsonPath("$.detail").value("A valid internal identity token is required"));
     }
 
     @Test

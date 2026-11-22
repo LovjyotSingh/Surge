@@ -17,6 +17,7 @@ import org.springframework.http.MediaType;
 class PrometheusScrapeTest extends GatewayTestBase {
 
     private static final String PROBLEM = "https://surge.dev/problems/";
+    private static final String CHALLENGE = "Basic realm=\"metrics\"";
 
     private static String basic(String user, String password) {
         return "Basic " + Base64.getEncoder().encodeToString((user + ":" + password).getBytes(StandardCharsets.UTF_8));
@@ -30,7 +31,9 @@ class PrometheusScrapeTest extends GatewayTestBase {
     void noCredentialsIs401Problem() {
         client.get().uri("/actuator/prometheus").exchange().expectStatus().isUnauthorized()
                 .expectHeader().contentTypeCompatibleWith(MediaType.APPLICATION_PROBLEM_JSON)
+                .expectHeader().valueEquals(HttpHeaders.WWW_AUTHENTICATE, CHALLENGE)
                 .expectBody().jsonPath("$.type").isEqualTo(PROBLEM + "unauthorized")
+                .jsonPath("$.detail").isEqualTo("Valid scrape credentials are required")
                 .jsonPath("$.requestId").isNotEmpty()
                 .jsonPath("$.trace").doesNotExist();
     }
@@ -40,7 +43,9 @@ class PrometheusScrapeTest extends GatewayTestBase {
         client.get().uri("/actuator/prometheus")
                 .header(HttpHeaders.AUTHORIZATION, basic("prometheus", IntegrationTest.METRICS_PASSWORD + "x"))
                 .exchange().expectStatus().isUnauthorized()
-                .expectBody().jsonPath("$.requestId").isNotEmpty();
+                .expectHeader().valueEquals(HttpHeaders.WWW_AUTHENTICATE, CHALLENGE)
+                .expectBody().jsonPath("$.detail").isEqualTo("Valid scrape credentials are required")
+                .jsonPath("$.requestId").isNotEmpty();
         client.get().uri("/actuator/prometheus")
                 .header(HttpHeaders.AUTHORIZATION, basic("someone", IntegrationTest.METRICS_PASSWORD))
                 .exchange().expectStatus().isUnauthorized();
@@ -71,6 +76,15 @@ class PrometheusScrapeTest extends GatewayTestBase {
         client.get().uri("/actuator/prometheus")
                 .header(HttpHeaders.AUTHORIZATION, bearer(adminToken("u-admin"))).exchange()
                 .expectStatus().isForbidden();
+    }
+
+    @Test
+    void otherPathsKeepTheBearerChallenge() {
+        for (String path : new String[] {"/api/bookings/holds", "/actuator/info"}) {
+            client.get().uri(path).exchange().expectStatus().isUnauthorized()
+                    .expectHeader().valueEquals(HttpHeaders.WWW_AUTHENTICATE, "Bearer")
+                    .expectBody().jsonPath("$.detail").isEqualTo("A valid bearer token is required");
+        }
     }
 
     @Test

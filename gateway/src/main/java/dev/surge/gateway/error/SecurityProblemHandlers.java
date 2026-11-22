@@ -22,6 +22,11 @@ public class SecurityProblemHandlers implements ServerAuthenticationEntryPoint, 
 
     @Override
     public Mono<Void> commence(ServerWebExchange exchange, AuthenticationException ex) {
+        if ("/actuator/prometheus".equals(exchange.getRequest().getPath().value())) {
+            // the scrape user's own credential: challenge for HTTP Basic, not Bearer
+            return problems.write(exchange, HttpStatus.UNAUTHORIZED, "unauthorized", "Unauthorized",
+                    "Valid scrape credentials are required", Map.of("WWW-Authenticate", "Basic realm=\"metrics\""));
+        }
         return problems.write(exchange, HttpStatus.UNAUTHORIZED, "unauthorized", "Unauthorized",
                 "A valid bearer token is required", Map.of("WWW-Authenticate", "Bearer"));
     }

@@ -7,6 +7,7 @@ import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.util.LinkedHashMap;
 import java.util.Map;
+import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
 import org.springframework.http.ProblemDetail;
@@ -32,9 +33,19 @@ public final class InternalSecurityProblemHandlers implements AuthenticationEntr
 
     private static final JsonMapper JSON = JsonMapper.builder().build();
 
+    /** The one path with its own credential: a missing or wrong one is challenged for HTTP Basic. */
+    static final String SCRAPE_PATH = "/actuator/prometheus";
+    static final String SCRAPE_CHALLENGE = "Basic realm=\"metrics\"";
+
     @Override
     public void commence(HttpServletRequest request, HttpServletResponse response, AuthenticationException e)
             throws IOException {
+        if (SCRAPE_PATH.equals(request.getRequestURI())) {
+            response.setHeader(HttpHeaders.WWW_AUTHENTICATE, SCRAPE_CHALLENGE);
+            write(request, response, Problems.of(HttpStatus.UNAUTHORIZED, "unauthorized", "Unauthorized",
+                    "Valid scrape credentials are required"));
+            return;
+        }
         write(request, response, Problems.of(HttpStatus.UNAUTHORIZED, "unauthorized", "Unauthorized",
                 "A valid internal identity token is required"));
     }
