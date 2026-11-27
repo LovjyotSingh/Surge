@@ -33,9 +33,20 @@
             <artifactId>spring-boot-starter-oauth2-resource-server</artifactId>
             <optional>true</optional>
         </dependency>
+        <!-- JSON log lines over TCP to Logstash (LogstashShipping); attached only when a destination is configured. -->
+        <dependency>
+            <groupId>net.logstash.logback</groupId>
+            <artifactId>logstash-logback-encoder</artifactId>
+        </dependency>
         <dependency>
             <groupId>org.springframework.boot</groupId>
             <artifactId>spring-boot-starter-test</artifactId>
+            <scope>test</scope>
+        </dependency>
+        <!-- Test only: a real (unsampled) OpenTelemetry span in context for LogstashShippingTest; common itself has no runtime tracing dependency. -->
+        <dependency>
+            <groupId>io.micrometer</groupId>
+            <artifactId>micrometer-tracing-bridge-otel</artifactId>
             <scope>test</scope>
         </dependency>
     </dependencies>

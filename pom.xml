@@ -26,6 +26,10 @@
         <!-- S2a: common's internal identity tokens use Nimbus directly. Not managed by the Boot BOM; keep equal to the
              version spring-security-oauth2-jose (Spring Security ${spring-security.version}) declares. -->
         <nimbus-jose-jwt.version>10.4</nimbus-jose-jwt.version>
+
+        <!-- P3: JSON log lines to Logstash (common LogstashShipping). Not managed by the Boot BOM. 9.0 is the latest release
+             (Maven Central, 2026-11); OSV lists no advisory for it; it targets Logback 1.5.x like Boot 4.0.9. -->
+        <logstash-logback-encoder.version>9.0</logstash-logback-encoder.version>
     </properties>
 
     <modules>
@@ -70,6 +74,11 @@
                 <groupId>com.nimbusds</groupId>
                 <artifactId>nimbus-jose-jwt</artifactId>
                 <version>${nimbus-jose-jwt.version}</version>
+            </dependency>
+            <dependency>
+                <groupId>net.logstash.logback</groupId>
+                <artifactId>logstash-logback-encoder</artifactId>
+                <version>${logstash-logback-encoder.version}</version>
             </dependency>
             <dependency>
                 <groupId>org.springframework.cloud</groupId>
