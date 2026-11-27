@@ -1,7 +1,10 @@
 package dev.surge.outbox;
 
 import io.micrometer.core.instrument.MeterRegistry;
+import io.micrometer.tracing.Tracer;
+import io.micrometer.tracing.propagation.Propagator;
 import java.time.Clock;
+import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.boot.autoconfigure.AutoConfiguration;
 import org.springframework.boot.autoconfigure.AutoConfigurationPackage;
@@ -26,10 +29,22 @@ public class OutboxAutoConfiguration {
         return new LoggingOutboxPublisher();
     }
 
+    /** Tracing is optional: with no Tracer and Propagator bean the context is inert and nothing changes. */
+    @Bean
+    OutboxTraceContext outboxTraceContext(ObjectProvider<Tracer> tracer, ObjectProvider<Propagator> propagator) {
+        return new OutboxTraceContext(tracer.getIfAvailable(), propagator.getIfAvailable());
+    }
+
+    @Bean
+    OutboxWriter outboxWriter(OutboxRepository repository, OutboxTraceContext traceContext) {
+        return new OutboxWriter(repository, traceContext);
+    }
+
     @Bean
     OutboxRelay outboxRelay(OutboxRepository repository, OutboxPublisher publisher, Clock clock,
-                            MeterRegistry registry, @Value("${surge.outbox.batch-size}") int batchSize) {
-        return new OutboxRelay(repository, publisher, clock, registry, batchSize);
+                            MeterRegistry registry, @Value("${surge.outbox.batch-size}") int batchSize,
+                            OutboxTraceContext traceContext) {
+        return new OutboxRelay(repository, publisher, clock, registry, batchSize, traceContext);
     }
 
     @Bean

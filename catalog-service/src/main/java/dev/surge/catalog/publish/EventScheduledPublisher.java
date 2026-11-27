@@ -7,7 +7,7 @@ import dev.surge.common.messaging.EventScheduled;
 import dev.surge.common.messaging.MessageTypes;
 import dev.surge.common.messaging.RowSpec;
 import dev.surge.outbox.OutboxMessage;
-import dev.surge.outbox.OutboxRepository;
+import dev.surge.outbox.OutboxWriter;
 import java.time.Clock;
 import java.time.DateTimeException;
 import java.time.ZoneId;
@@ -34,12 +34,12 @@ public class EventScheduledPublisher implements ApplicationRunner {
     private static final Logger log = LoggerFactory.getLogger(EventScheduledPublisher.class);
 
     private final EventRepository events;
-    private final OutboxRepository outbox;
+    private final OutboxWriter outbox;
     private final JsonMapper json;
     private final Clock clock;
     private final TransactionTemplate tx;
 
-    public EventScheduledPublisher(EventRepository events, OutboxRepository outbox, JsonMapper json, Clock clock,
+    public EventScheduledPublisher(EventRepository events, OutboxWriter outbox, JsonMapper json, Clock clock,
                                    PlatformTransactionManager transactionManager) {
         this.events = events;
         this.outbox = outbox;

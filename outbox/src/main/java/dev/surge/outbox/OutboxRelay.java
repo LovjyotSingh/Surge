@@ -18,13 +18,15 @@ public class OutboxRelay {
     private final OutboxPublisher publisher;
     private final Clock clock;
     private final int batchSize;
+    private final OutboxTraceContext traceContext;
 
     public OutboxRelay(OutboxRepository repository, OutboxPublisher publisher, Clock clock, MeterRegistry registry,
-                       @Value("${surge.outbox.batch-size}") int batchSize) {
+                       @Value("${surge.outbox.batch-size}") int batchSize, OutboxTraceContext traceContext) {
         this.repository = repository;
         this.publisher = publisher;
         this.clock = clock;
         this.batchSize = batchSize;
+        this.traceContext = traceContext;
         Gauge.builder("outbox_backlog", repository, OutboxRepository::countByPublishedAtIsNull)
                 .description("Outbox rows not yet published")
                 .register(registry);
@@ -36,7 +38,7 @@ public class OutboxRelay {
         List<OutboxMessage> batch = repository.lockUnpublished(batchSize);
         int published = 0;
         for (OutboxMessage message : batch) {
-            try {
+            try (OutboxTraceContext.Scope ignored = traceContext.open(message)) {
                 publisher.publish(message);
             } catch (RuntimeException e) {
                 log.warn("outbox publish failed id={} type={}; stopping batch", message.getId(), message.getType(), e);

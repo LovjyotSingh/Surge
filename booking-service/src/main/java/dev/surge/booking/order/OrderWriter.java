@@ -6,7 +6,7 @@ import dev.surge.booking.event.SeatRepository;
 import dev.surge.booking.event.SeatStatus;
 import dev.surge.booking.hold.ActiveHold;
 import dev.surge.outbox.OutboxMessage;
-import dev.surge.outbox.OutboxRepository;
+import dev.surge.outbox.OutboxWriter;
 import dev.surge.common.messaging.MessageTypes;
 import dev.surge.common.messaging.OrderConfirmed;
 import dev.surge.common.messaging.TicketRequested;
@@ -32,10 +32,10 @@ public class OrderWriter {
 
     private final SeatRepository seats;
     private final OrderRepository orders;
-    private final OutboxRepository outbox;
+    private final OutboxWriter outbox;
     private final JsonMapper json;
 
-    public OrderWriter(SeatRepository seats, OrderRepository orders, OutboxRepository outbox, JsonMapper json) {
+    public OrderWriter(SeatRepository seats, OrderRepository orders, OutboxWriter outbox, JsonMapper json) {
         this.seats = seats;
         this.orders = orders;
         this.outbox = outbox;

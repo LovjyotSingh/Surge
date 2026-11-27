@@ -28,6 +28,10 @@ public class OutboxMessage {
     @Column(name = "published_at")
     private Instant publishedAt;
 
+    /** W3C traceparent of the span that wrote the row; null when written without a current span. */
+    @Column(name = "trace_parent")
+    private String traceParent;
+
     protected OutboxMessage() {}
 
     public OutboxMessage(String aggregateId, String type, String destination, String payload, Instant createdAt) {
@@ -46,4 +50,6 @@ public class OutboxMessage {
     public Instant getCreatedAt() { return createdAt; }
     public Instant getPublishedAt() { return publishedAt; }
     public void setPublishedAt(Instant publishedAt) { this.publishedAt = publishedAt; }
+    public String getTraceParent() { return traceParent; }
+    public void setTraceParent(String traceParent) { this.traceParent = traceParent; }
 }

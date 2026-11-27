@@ -9,7 +9,7 @@ import dev.surge.booking.stream.SeatEventPublisher;
 import dev.surge.common.messaging.MessageTypes;
 import dev.surge.common.messaging.SalesReset;
 import dev.surge.outbox.OutboxMessage;
-import dev.surge.outbox.OutboxRepository;
+import dev.surge.outbox.OutboxWriter;
 import java.time.Clock;
 import java.time.Instant;
 import java.time.LocalDateTime;
@@ -39,12 +39,12 @@ public class EventResetService {
     private final SeatEventPublisher publisher;
     private final EventRefRepository events;
     private final Clock clock;
-    private final OutboxRepository outbox;
+    private final OutboxWriter outbox;
     private final JsonMapper json;
 
     public EventResetService(JdbcTemplate jdbc, TransactionTemplate tx, StringRedisTemplate redis,
                              InventoryCache inventory, SeatEventPublisher publisher, EventRefRepository events,
-                             Clock clock, OutboxRepository outbox, JsonMapper json) {
+                             Clock clock, OutboxWriter outbox, JsonMapper json) {
         this.jdbc = jdbc;
         this.tx = tx;
         this.redis = redis;
