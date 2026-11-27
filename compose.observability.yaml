@@ -12,8 +12,8 @@
 #
 # A development and demo overlay, like compose.dev.yaml, and always used on top of it: Alertmanager mails Mailpit over
 # compose.dev.yaml's mail-api network. Never on a server: Prometheus, Alertmanager and Zipkin have no sign-in (they
-# are published on 127.0.0.1 only), and every request is traced (SURGE_TRACING_SAMPLING=1.0). Needs Docker Compose
-# 2.23.1 or newer (a config with inline content).
+# are published on 127.0.0.1 only), and every request is traced (SURGE_TRACING_SAMPLING, default 1.0). Needs Docker
+# Compose 2.23.1 or newer (a config with inline content).
 #
 # What it adds:
 #   - prometheus scrapes the six Spring services' /actuator/prometheus every 5 s over the app network as
@@ -57,7 +57,9 @@ x-obs: &obs
 # Set on every Spring service that traces and logs (common): all but config-server and discovery.
 x-obs-spring-env: &obs-spring-env
   SURGE_ZIPKIN_ENDPOINT: http://zipkin:9411/api/v2/spans
-  SURGE_TRACING_SAMPLING: "1.0"
+  # Every request by default; set SURGE_TRACING_SAMPLING (e.g. 0.1) in the environment or .env to trace fewer, as
+  # for a load-test run.
+  SURGE_TRACING_SAMPLING: ${SURGE_TRACING_SAMPLING:-1.0}
   SURGE_LOGSTASH_DESTINATION: logstash:5000
 
 services:

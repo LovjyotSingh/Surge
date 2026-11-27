@@ -13,7 +13,8 @@
 #   - ILM policy and index template logs-surge: plain daily indices (one shard, no replica: a single node) with
 #     keyword trace/request/service fields, deleted after 7 days, so logs cannot fill the disk catalog's index is on.
 #     The template outranks Elasticsearch's built-in logs-*-* data-stream template.
-#   - role logs_writer: create, write and create_index on logs-surge-* only; user logstash_writer (Logstash).
+#   - role logs_writer: create_doc and create_index on logs-surge-* only (append only: it can add a log line and
+#     create the day's index, never overwrite, update or delete); user logstash_writer (Logstash, action "create").
 #   - role logs_reader: read and view_index_metadata on logs-surge-* only; users kibana_reader (with the built-in
 #     kibana_admin: the person signing in to Kibana) and grafana_reader (Grafana's log data source).
 #     Both roles also have cluster "monitor" (read-only): Logstash and Grafana read the cluster's version and license.
@@ -107,7 +108,7 @@ if [[ $observability == true ]]; then
     }' | es_call PUT _index_template/logs-surge
     echo "es-init: ILM policy and index template logs-surge in place"
 
-    printf '%s' '{"cluster":["monitor"],"indices":[{"names":["logs-surge-*"],"privileges":["create","write","create_index"]}]}' \
+    printf '%s' '{"cluster":["monitor"],"indices":[{"names":["logs-surge-*"],"privileges":["create_doc","create_index"]}]}' \
         | es_call PUT _security/role/logs_writer
     printf '%s' '{"cluster":["monitor"],"indices":[{"names":["logs-surge-*"],"privileges":["read","view_index_metadata"]}]}' \
         | es_call PUT _security/role/logs_reader
