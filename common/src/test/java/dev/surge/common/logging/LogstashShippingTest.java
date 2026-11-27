@@ -5,6 +5,9 @@ import static org.assertj.core.api.Assertions.assertThat;
 import ch.qos.logback.classic.Logger;
 import ch.qos.logback.classic.spi.ILoggingEvent;
 import ch.qos.logback.core.Appender;
+import net.logstash.logback.appender.LogstashTcpSocketAppender;
+import net.logstash.logback.appender.listener.TcpAppenderListener;
+import java.util.concurrent.atomic.AtomicLong;
 import io.micrometer.tracing.Span;
 import io.micrometer.tracing.Tracer;
 import io.micrometer.tracing.otel.bridge.OtelCurrentTraceContext;
@@ -92,27 +95,50 @@ class LogstashShippingTest {
     }
 
     @Test
+    void aMalformedDestinationLeavesNoAppenderAndDoesNotFailStartup() {
+        for (String bad : new String[] {"logstash:abc", "logstash:", ":5000", "logstash:99999"}) {
+            runner.withPropertyValues("surge.logging.logstash.destination=" + bad).run(context -> {
+                assertThat(context).hasNotFailed();
+                assertThat(shipper()).as(bad).isNull();
+            });
+        }
+    }
+
+    @Test
     void aDeadLogstashNeverBlocksLogging() {
         runner.withPropertyValues("surge.logging.logstash.destination=localhost:" + closedPort())
                 .run(context -> {
-                    // 10,000 lines would drown the test output on the console appender; leave only the shipper attached.
+                    LogstashTcpSocketAppender appender = (LogstashTcpSocketAppender) shipper();
+                    // Drop-on-full is explicit, not a library default: a full ring buffer drops at once, never waits.
+                    assertThat(appender.getRingBufferSize()).isEqualTo(8192);
+                    assertThat(appender.getAppendTimeout().getMilliseconds()).isZero();
+                    AtomicLong dropped = new AtomicLong();
+                    appender.addListener(new TcpAppenderListener<>() {
+                        @Override
+                        public void eventAppendFailed(Appender<ILoggingEvent> a, ILoggingEvent event, Throwable reason) {
+                            dropped.incrementAndGet();
+                        }
+                    });
+                    // 50,000 lines would drown the test output on the console appender; leave only the shipper attached.
                     List<Appender<ILoggingEvent>> others = new ArrayList<>();
                     for (Iterator<Appender<ILoggingEvent>> it = root().iteratorForAppenders(); it.hasNext(); ) {
-                        Appender<ILoggingEvent> appender = it.next();
-                        if (appender != shipper()) {
-                            others.add(appender);
+                        Appender<ILoggingEvent> other = it.next();
+                        if (other != appender) {
+                            others.add(other);
                         }
                     }
                     others.forEach(a -> root().detachAppender(a));
                     try {
                         long start = System.nanoTime();
-                        for (int i = 0; i < 10_000; i++) {
+                        for (int i = 0; i < 50_000; i++) {
                             LOG.info("nobody is listening {}", i);
                         }
-                        assertThat(Duration.ofNanos(System.nanoTime() - start)).isLessThan(Duration.ofSeconds(2));
+                        // Far past the 8192 ring buffer, so the overflow (drop) path is what is timed; the bound is generous.
+                        assertThat(Duration.ofNanos(System.nanoTime() - start)).isLessThan(Duration.ofSeconds(5));
                     } finally {
                         others.forEach(root()::addAppender);
                     }
+                    assertThat(dropped.get()).as("overflow events were dropped, not buffered or blocked").isPositive();
                 });
     }
 

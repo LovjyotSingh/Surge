@@ -43,8 +43,19 @@ public class LogstashShipping implements DisposableBean {
             return;
         }
         String service = environment.getProperty("spring.application.name", "unknown");
-        appender = appender(context, destination.strip(), service);
-        context.getLogger(org.slf4j.Logger.ROOT_LOGGER_NAME).addAppender(appender);
+        try {
+            appender = appender(context, destination.strip(), service);
+            context.getLogger(org.slf4j.Logger.ROOT_LOGGER_NAME).addAppender(appender);
+        } catch (RuntimeException e) {
+            // Observability must never stop the service: a malformed destination (logstash:abc, logstash:) just means no
+            // shipping. Neither the value nor the exception text is logged, so nothing but the property name leaks.
+            LoggerFactory.getLogger(LogstashShipping.class).warn(
+                    "{} is not a valid host:port ({}); logs are not shipped to Logstash", DESTINATION, e.getClass().getSimpleName());
+            if (appender != null) {
+                appender.stop();
+                appender = null;
+            }
+        }
     }
 
     private static LogstashTcpSocketAppender appender(LoggerContext context, String destination, String service) {
@@ -54,16 +65,24 @@ public class LogstashShipping implements DisposableBean {
         encoder.start();
 
         LogstashTcpSocketAppender appender = new LogstashTcpSocketAppender();
-        appender.setContext(context);
-        appender.setName(APPENDER_NAME);
-        appender.addDestination(destination);
-        appender.setRingBufferSize(RING_BUFFER_SIZE);
-        appender.setKeepAliveDuration(Duration.buildByMinutes(5));
-        appender.setReconnectionDelay(Duration.buildByMilliseconds(1000));
-        // Closing the context must not wait out the default minute for a Logstash that is not there.
-        appender.setShutdownGracePeriod(Duration.buildBySeconds(2));
-        appender.setEncoder(encoder);
-        appender.start();
+        try {
+            appender.setContext(context);
+            appender.setName(APPENDER_NAME);
+            appender.addDestination(destination);
+            appender.setRingBufferSize(RING_BUFFER_SIZE);
+            // Drop-on-full made explicit: a full ring buffer drops the event at once instead of waiting for room.
+            appender.setAppendTimeout(Duration.buildByMilliseconds(0));
+            appender.setKeepAliveDuration(Duration.buildByMinutes(5));
+            appender.setReconnectionDelay(Duration.buildByMilliseconds(1000));
+            // Closing the context must not wait out the default minute for a Logstash that is not there.
+            appender.setShutdownGracePeriod(Duration.buildBySeconds(2));
+            appender.setEncoder(encoder);
+            appender.start();
+        } catch (RuntimeException e) {
+            appender.stop();
+            encoder.stop();
+            throw e;
+        }
         return appender;
     }
 
