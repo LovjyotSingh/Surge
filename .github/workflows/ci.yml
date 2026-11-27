@@ -66,7 +66,8 @@ jobs:
   # Every image Compose builds from this repository's Dockerfiles, built the same way and scanned by Trivy from the
   # local daemon, so the scan covers exactly what is deployed (SEC-17, SEC-28). Fails on a HIGH or CRITICAL
   # vulnerability that has a fix. The third-party images Compose runs as published (MySQL, Redis, Kafka, RabbitMQ,
-  # Elasticsearch, Mailpit, S3Mock) are not scanned here: they are pinned by digest and Dependabot (docker-compose)
+  # Elasticsearch, Mailpit, S3Mock, and the observability overlay's Prometheus, Alertmanager, Grafana, Zipkin,
+  # Logstash, Kibana and curl) are not scanned here: they are pinned by digest and Dependabot (docker-compose)
   # proposes their updates.
   images:
     name: Image ${{ matrix.image }} (build, Trivy)
@@ -189,6 +190,56 @@ jobs:
             echo "::error::mail must use SMTP AUTH and required STARTTLS in production: $plain_mail"
             exit 1
           fi
+
+      # Phase 3: the observability overlay is valid with every profile. All it adds to the development overlay's
+      # published ports is its five UIs, and every published port of that stack is on 127.0.0.1.
+      - name: Check the observability overlay
+        shell: bash
+        run: |
+          ports() {
+            jq -r '.services | to_entries[] | select(.value.ports != null) | .key as $s
+                   | .value.ports[] | "\($s) \(.host_ip // "0.0.0.0"):\(.published)->\(.target)"' | sort
+          }
+          dev_files=(-f compose.yaml -f compose.dev.yaml -f compose.loadtest.yaml)
+          profiles=(--profile core --profile platform --profile observability --profile loadtest --profile smoke)
+          docker compose "${dev_files[@]}" -f compose.observability.yaml "${profiles[@]}" config -q
+          dev=$(docker compose "${dev_files[@]}" "${profiles[@]}" config --format json | ports)
+          obs=$(docker compose "${dev_files[@]}" -f compose.observability.yaml "${profiles[@]}" config --format json \
+            | ports)
+          echo "$obs"
+          added=$(comm -13 <(echo "$dev") <(echo "$obs"))
+          expected="alertmanager 127.0.0.1:9093->9093
+          grafana 127.0.0.1:3000->3000
+          kibana 127.0.0.1:5601->5601
+          prometheus 127.0.0.1:9091->9090
+          zipkin 127.0.0.1:9411->9411"
+          if [ "$added" != "$expected" ]; then
+            echo "$added"
+            echo "::error::compose.observability.yaml must publish exactly its five UIs, on 127.0.0.1"
+            exit 1
+          fi
+          not_local=$(grep -v ' 127\.0\.0\.1:' <<< "$obs" || true)
+          if [ -n "$not_local" ]; then
+            echo "::error::with the observability overlay, every port must be published on 127.0.0.1 only: $not_local"
+            exit 1
+          fi
+
+      # The alert rules' unit tests and the configuration checks, in the very images compose.observability.yaml pins.
+      - name: Prometheus config and alert rules (promtool), Alertmanager config (amtool)
+        shell: bash
+        run: |
+          render=$(docker compose -f compose.yaml -f compose.dev.yaml -f compose.observability.yaml \
+            --profile core --profile platform --profile observability config --format json)
+          prometheus=$(jq -r '.services.prometheus.image' <<< "$render")
+          alertmanager=$(jq -r '.services.alertmanager.image' <<< "$render")
+          # The password file prometheus.yml names: the empty placeholder the first step wrote.
+          docker run --rm -v "$PWD/docker/observability/prometheus:/etc/prometheus:ro" \
+            -v "$PWD/docker/secrets/metrics_password:/run/secrets/metrics_password:ro" \
+            --entrypoint promtool "$prometheus" check config /etc/prometheus/prometheus.yml
+          docker run --rm -v "$PWD/docker/observability/prometheus:/p:ro" \
+            --entrypoint promtool "$prometheus" test rules /p/alerts.test.yml
+          docker run --rm -v "$PWD/docker/observability/alertmanager:/etc/alertmanager:ro" \
+            --entrypoint amtool "$alertmanager" check-config /etc/alertmanager/alertmanager.yml
 
   config-repo-secrets:
     name: config-repo holds no secrets

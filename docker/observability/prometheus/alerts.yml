@@ -1,0 +1,66 @@
+# Alerts for the sale (compose.observability.yaml). Prometheus evaluates them every 5 s and sends firing ones to
+# Alertmanager, which emails them to Mailpit. Unit tests: alerts.test.yml (promtool test rules).
+#
+# Every scraped series carries job, instance and service (prometheus.yml); an alert keeps the labels of its
+# expression's result, plus the ones below.
+
+groups:
+  - name: surge
+    rules:
+      # Buyers wait: the checkout p95 (all outcomes, every booking instance) above 1 s for a minute.
+      - alert: CheckoutSlow
+        expr: histogram_quantile(0.95, sum by (le) (rate(checkout_latency_seconds_bucket[1m]))) > 1
+        for: 1m
+        labels:
+          severity: warning
+          service: booking-service
+        annotations:
+          summary: Checkout p95 latency is above 1 s
+          description: "The 95th percentile of checkout latency has been {{ $value | humanizeDuration }}, above 1 s, for a minute."
+
+      # booking-service's breaker around payment-service (resilience4j instance "payment") is open: every checkout
+      # fails fast until the half-open trial calls succeed. The gateway's breakers are named booking, booking-orders
+      # and catalog, so name="payment" is booking's alone.
+      - alert: PaymentCircuitOpen
+        expr: resilience4j_circuitbreaker_state{name="payment",state="open"} == 1
+        for: 0m
+        labels:
+          severity: critical
+        annotations:
+          summary: "{{ $labels.service }}'s payment circuit breaker is open"
+          description: "Checkouts fail fast (503 payment-unavailable) until a trial call to payment-service succeeds."
+
+      # More than 5 % of a service's requests answered 5xx, for 2 minutes. Prometheus' own scrapes and Docker's health
+      # checks (/actuator/**, always 200 or 503 by design) are left out, so they neither dilute nor raise the share.
+      - alert: HighErrorRate
+        expr: |
+          sum by (service) (rate(http_server_requests_seconds_count{status=~"5..",uri!~"/actuator/.*"}[1m]))
+            / sum by (service) (rate(http_server_requests_seconds_count{uri!~"/actuator/.*"}[1m]))
+            > 0.05
+        for: 2m
+        labels:
+          severity: critical
+        annotations:
+          summary: "{{ $labels.service }} answers more than 5 % of requests with 5xx"
+          description: "{{ $value | humanizePercentage }} of {{ $labels.service }}'s requests (scrapes and health checks excluded) failed with a 5xx status over the last minute."
+
+      # The outbox relay is not keeping up (or the broker is down): events reach Kafka/RabbitMQ late.
+      - alert: OutboxBacklog
+        expr: outbox_backlog > 500
+        for: 1m
+        labels:
+          severity: warning
+        annotations:
+          summary: "{{ $labels.service }}'s outbox is backing up"
+          description: "{{ $value }} outbox rows of {{ $labels.service }} are waiting to be published (more than 500 for a minute)."
+
+      # The one thing a flash sale must never do. booking refreshes the gauge every 30 s (order lines minus distinct
+      # seats sold).
+      - alert: SeatsOversold
+        expr: seats_oversold > 0
+        for: 0m
+        labels:
+          severity: critical
+        annotations:
+          summary: Seats are oversold
+          description: "{{ $value }} order line(s) sell a seat that another order line already sold."

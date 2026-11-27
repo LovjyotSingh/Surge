@@ -1,0 +1,44 @@
+# Prometheus for compose.observability.yaml: scrapes the six Spring services every 5 s and sends alerts.yml's alerts
+# to Alertmanager.
+#
+# Each service serves /actuator/prometheus only to one HTTP Basic user: SURGE_METRICS_USER (compose.yaml, default
+# prometheus), with the password in docker/secrets/metrics_password. compose.observability.yaml mounts both: the
+# user name at /run/configs/metrics_user (from the same SURGE_METRICS_USER) and the password at
+# /run/secrets/metrics_password. config-server and discovery have no metrics endpoint (health only): not scraped.
+#
+# Every series gets job="surge", instance="<host>:<port>" and service="<compose service name>" (the dashboards and
+# alerts group by service).
+
+global:
+  scrape_interval: 5s
+  scrape_timeout: 4s
+  evaluation_interval: 5s
+
+rule_files:
+  - alerts.yml
+
+alerting:
+  alertmanagers:
+    - static_configs:
+        - targets: ["alertmanager:9093"]
+
+scrape_configs:
+  - job_name: surge
+    metrics_path: /actuator/prometheus
+    basic_auth:
+      username_file: /run/configs/metrics_user
+      password_file: /run/secrets/metrics_password
+    # Names and ports from compose.yaml (each service's server.port); reached over the app network.
+    static_configs:
+      - targets: ["auth-service:8082"]
+        labels: { service: auth-service }
+      - targets: ["booking-service:8081"]
+        labels: { service: booking-service }
+      - targets: ["catalog-service:8083"]
+        labels: { service: catalog-service }
+      - targets: ["payment-service:8084"]
+        labels: { service: payment-service }
+      - targets: ["notification-service:8086"]
+        labels: { service: notification-service }
+      - targets: ["gateway:8085"]
+        labels: { service: gateway }

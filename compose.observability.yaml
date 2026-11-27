@@ -1,0 +1,353 @@
+# Observability overlay (phase 3): metrics, dashboards, alerts, traces and logs for the local stack.
+#
+#   docker/gen-secrets.sh          # once more after updating: writes the five new password files (missing ones only)
+#   docker compose -f compose.yaml -f compose.dev.yaml -f compose.observability.yaml \
+#       --profile core --profile platform --profile observability up -d --build
+#
+#   Grafana        http://localhost:3000    admin / docker/secrets/grafana_admin_password
+#   Prometheus     http://localhost:9091    (9090 is S3Mock's)
+#   Alertmanager   http://localhost:9093    alerts are emailed to Mailpit: http://localhost:8025
+#   Zipkin         http://localhost:9411
+#   Kibana         http://localhost:5601    kibana_reader / docker/secrets/kibana_reader_password
+#
+# A development and demo overlay, like compose.dev.yaml, and always used on top of it: Alertmanager mails Mailpit over
+# compose.dev.yaml's mail-api network. Never on a server: Prometheus, Alertmanager and Zipkin have no sign-in (they
+# are published on 127.0.0.1 only), and every request is traced (SURGE_TRACING_SAMPLING=1.0). Needs Docker Compose
+# 2.23.1 or newer (a config with inline content).
+#
+# What it adds:
+#   - prometheus scrapes the six Spring services' /actuator/prometheus every 5 s over the app network as
+#     SURGE_METRICS_USER with docker/secrets/metrics_password, and evaluates docker/observability/prometheus/alerts.yml;
+#     alertmanager emails what fires. grafana reads Prometheus, Zipkin and the logs (data sources provisioned from
+#     docker/observability/grafana). config-server and discovery are not scraped or traced (health only).
+#   - Every Spring service sends its spans to zipkin (in memory: gone on restart) and its JSON log lines to logstash,
+#     which writes them to the existing Elasticsearch as logs-surge-YYYY.MM.dd (kept 7 days); kibana shows them, and
+#     the one-shot kibana-init creates the data view and saved searches. es-init (compose.yaml) gets four more password
+#     files and creates the least-privilege users for this (docker/elasticsearch/init.sh).
+#   - Nothing in the product depends on these containers: a service whose Zipkin or Logstash is down drops spans and
+#     log lines and keeps serving. Without this file, nothing above exists and nothing is sent anywhere.
+#
+# Networks: obs (internal) joins the services to zipkin and logstash and the observability containers to each other.
+# prometheus also joins app (to scrape), logstash, kibana and grafana join data-search (Elasticsearch), alertmanager
+# joins mail-api (Mailpit). Each published UI also joins a network of its own, devhost-<name>, as compose.dev.yaml
+# does for debug ports (a port cannot be published from an internal network); those give it outbound internet access.
+#
+# Hardening as in compose.yaml: images pinned by digest, all capabilities dropped, no-new-privileges, read-only root
+# file system (writes go to tmpfs or a named volume), pid and memory limits, rotated logs, a health check, and the
+# background CPU weight, so the request path keeps priority during a sale. No password is an environment variable:
+# Grafana expands $__file{...} itself; Logstash and Kibana put theirs into their keystores (on a tmpfs) at start.
+
+x-obs: &obs
+  profiles: [observability]
+  restart: unless-stopped
+  cap_drop: [ALL]
+  security_opt: ["no-new-privileges:true"]
+  read_only: true
+  tmpfs:
+    - /tmp:size=64m
+  pids_limit: 512
+  # compose.yaml's x-cpu-background (anchors do not cross files).
+  cpu_shares: 512
+  logging:
+    driver: json-file
+    options:
+      max-size: "10m"
+      max-file: "3"
+
+# Set on every Spring service that traces and logs (common): all but config-server and discovery.
+x-obs-spring-env: &obs-spring-env
+  SURGE_ZIPKIN_ENDPOINT: http://zipkin:9411/api/v2/spans
+  SURGE_TRACING_SAMPLING: "1.0"
+  SURGE_LOGSTASH_DESTINATION: logstash:5000
+
+services:
+  # ---------------------------------------------------------------- the Spring services: send spans and logs
+  auth-service:
+    environment: *obs-spring-env
+    networks:
+      obs: {}
+
+  payment-service:
+    environment: *obs-spring-env
+    networks:
+      obs: {}
+
+  catalog-service:
+    environment: *obs-spring-env
+    networks:
+      obs: {}
+
+  booking-service:
+    environment: *obs-spring-env
+    networks:
+      obs: {}
+
+  notification-service:
+    environment: *obs-spring-env
+    networks:
+      obs: {}
+
+  gateway:
+    environment: *obs-spring-env
+    networks:
+      obs: {}
+
+  # The users logstash_writer, kibana_reader and grafana_reader, kibana_system's password, and the logs-surge index
+  # template and retention (docker/elasticsearch/init.sh does this only when these files are mounted).
+  es-init:
+    secrets:
+      - { source: logstash_writer_password, target: /run/secrets/env/LOGSTASH_WRITER_PASSWORD }
+      - { source: kibana_system_password, target: /run/secrets/env/KIBANA_SYSTEM_PASSWORD }
+      - { source: kibana_reader_password, target: /run/secrets/env/KIBANA_READER_PASSWORD }
+      - { source: grafana_reader_password, target: /run/secrets/env/GRAFANA_READER_PASSWORD }
+
+  # ---------------------------------------------------------------- metrics and alerts
+  prometheus:
+    <<: *obs
+    image: prom/prometheus:v3.16.0@sha256:e04987641b57704f408e31f6373ba4138ecf27cb4a165d24aabb6c38fddd0f06
+    command:
+      - --config.file=/etc/prometheus/prometheus.yml
+      - --storage.tsdb.path=/prometheus
+      - --storage.tsdb.retention.time=7d
+      - --storage.tsdb.retention.size=2GB
+      - --web.external-url=http://localhost:9091
+    configs:
+      # The scrape user name (prometheus.yml: username_file), so it always matches the services' SURGE_METRICS_USER.
+      - { source: metrics_user, target: /run/configs/metrics_user }
+    secrets:
+      - { source: metrics_password, target: /run/secrets/metrics_password }
+    volumes:
+      - ./docker/observability/prometheus:/etc/prometheus:ro
+      - prometheus-data:/prometheus
+    ports: ["127.0.0.1:9091:9090"]
+    networks: [obs, app, devhost-prometheus]
+    mem_limit: 768m
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:9090/-/ready"]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+
+  alertmanager:
+    <<: *obs
+    image: prom/alertmanager:v0.35.1@sha256:4e3d029e69c7f61dd53a2b31a3dc427a2b81736cffca185c0854075e07969e36
+    command:
+      - --config.file=/etc/alertmanager/alertmanager.yml
+      - --storage.path=/alertmanager
+      # One instance: no cluster gossip port.
+      - --cluster.listen-address=
+      - --web.external-url=http://localhost:9093
+    volumes:
+      - ./docker/observability/alertmanager:/etc/alertmanager:ro
+      # Silences and the notification log survive a restart.
+      - alertmanager-data:/alertmanager
+    ports: ["127.0.0.1:9093:9093"]
+    # mail-api: compose.dev.yaml's internal network to Mailpit (SMTP mailpit:1025).
+    networks: [obs, mail-api, devhost-alertmanager]
+    mem_limit: 128m
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:9093/-/ready"]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+
+  grafana:
+    <<: *obs
+    image: grafana/grafana:13.3.2@sha256:81556409ba48b2b922e0adb69a2511337d8ba7578f11962eefa6149a2d815101
+    environment:
+      GF_SECURITY_ADMIN_USER: admin
+      # Grafana reads the file itself ($$ is a literal $ for Compose): the variable holds the path, not the password.
+      # Applied when the grafana-data volume is new; later changes need `grafana cli admin reset-admin-password`.
+      GF_SECURITY_ADMIN_PASSWORD: $$__file{/run/secrets/env/GRAFANA_ADMIN_PASSWORD}
+      GF_SERVER_ROOT_URL: http://localhost:3000
+      GF_USERS_ALLOW_SIGN_UP: "false"
+      GF_AUTH_ANONYMOUS_ENABLED: "false"
+      # No phone-home and no plugin downloads at start (the devhost network reaches the internet).
+      GF_ANALYTICS_REPORTING_ENABLED: "false"
+      GF_ANALYTICS_CHECK_FOR_UPDATES: "false"
+      GF_ANALYTICS_CHECK_FOR_PLUGIN_UPDATES: "false"
+      GF_NEWS_NEWS_FEED_ENABLED: "false"
+      GF_PLUGINS_PREINSTALL_DISABLED: "true"
+    secrets:
+      - { source: grafana_admin_password, target: /run/secrets/env/GRAFANA_ADMIN_PASSWORD }
+      # The Elasticsearch log data source signs in as grafana_reader (datasources.yml reads this file).
+      - { source: grafana_reader_password, target: /run/secrets/env/GRAFANA_READER_PASSWORD }
+    volumes:
+      # One mount per provisioning kind, over the image's empty directories (mounting all of provisioning/ would hide
+      # them, and Grafana logs an error for each kind whose directory is missing).
+      - ./docker/observability/grafana/provisioning/datasources:/etc/grafana/provisioning/datasources:ro
+      # Grafana's database (users, preferences); data sources come from the files above.
+      - grafana-data:/var/lib/grafana
+    ports: ["127.0.0.1:3000:3000"]
+    networks: [obs, data-search, devhost-grafana]
+    mem_limit: 384m
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:3000/api/health"]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+      start_period: 20s
+
+  # ---------------------------------------------------------------- traces
+  zipkin:
+    <<: *obs
+    image: openzipkin/zipkin:3.6.1@sha256:d17e856dcbba7ffeefbbfc252f89ab78a4ab6faed47e646d46daad78f91b5ee2
+    environment:
+      # In memory, the newest 150,000 spans (a 10,000-buyer run at sampling 1.0 makes far more): enough to follow
+      # recent requests, bounded so the heap below holds them.
+      STORAGE_TYPE: mem
+      MEM_MAX_SPANS: "150000"
+      JAVA_OPTS: "-Xms256m -Xmx512m -XX:+ExitOnOutOfMemoryError"
+    ports: ["127.0.0.1:9411:9411"]
+    networks: [obs, devhost-zipkin]
+    mem_limit: 768m
+    # Health check: the image's own (GET /health every 5 s).
+
+  # ---------------------------------------------------------------- logs
+  logstash:
+    <<: *obs
+    # Logstash and Kibana: the same version as compose.yaml's elasticsearch (update the three together).
+    image: docker.elastic.co/logstash/logstash:9.2.8@sha256:565f2748d59ebba4ca7ce1850b8de6040c38a136e7e9e12484b6a975feef7897
+    # Settings are copied to a tmpfs so the root file system stays read-only: there they get a logstash.yml of our own
+    # (API on 127.0.0.1 only, nothing else) and a keystore holding the writer's password, which the pipeline reads as
+    # ${LOGSTASH_WRITER_PASSWORD}: never an environment variable. The image's entrypoint (which rewrites logstash.yml
+    # from variables in place) is not used.
+    entrypoint:
+      - /bin/bash
+      - -c
+      - >-
+        mkdir -p /tmp/ls-settings && cp -a /usr/share/logstash/config/. /tmp/ls-settings/
+        && printf 'api.http.host: 127.0.0.1\n' > /tmp/ls-settings/logstash.yml
+        && { echo y | logstash-keystore --path.settings /tmp/ls-settings create > /dev/null; }
+        && logstash-keystore --path.settings /tmp/ls-settings add LOGSTASH_WRITER_PASSWORD --stdin
+        < /run/secrets/env/LOGSTASH_WRITER_PASSWORD > /dev/null
+        && exec logstash --path.settings /tmp/ls-settings
+    environment:
+      # The cgroup overrides are what the image's entrypoint would add.
+      LS_JAVA_OPTS: >-
+        -Xms384m -Xmx384m -XX:+ExitOnOutOfMemoryError
+        -Dls.cgroup.cpuacct.path.override=/ -Dls.cgroup.cpu.path.override=/
+    secrets:
+      - { source: logstash_writer_password, target: /run/secrets/env/LOGSTASH_WRITER_PASSWORD }
+    volumes:
+      - ./docker/observability/logstash/pipeline:/usr/share/logstash/pipeline:ro
+    tmpfs:
+      # JRuby unpacks native libraries into its temp directory, so this tmpfs allows exec.
+      - /tmp:size=256m,exec
+      # path.data: the in-memory queue's bookkeeping; nothing to keep across restarts.
+      - /usr/share/logstash/data:size=64m,uid=1000,gid=1000
+    networks: [obs, data-search]
+    mem_limit: 1g
+    healthcheck:
+      test: ["CMD", "curl", "-sf", "-o", "/dev/null", "http://127.0.0.1:9600/"]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+      start_period: 90s
+    depends_on:
+      # logstash_writer exists before the first bulk request.
+      es-init: { condition: service_completed_successfully }
+
+  kibana:
+    <<: *obs
+    image: docker.elastic.co/kibana/kibana:9.2.8@sha256:3a93edc2ef7ac66a1e881b9777e9bf05791116b0f53656c8839919f0c8bd62d2
+    # As for Logstash: the config directory is copied to a tmpfs (KBN_PATH_CONF), and kibana_system's password goes
+    # into the keystore there (elasticsearch.password), never into an environment variable.
+    entrypoint:
+      - /bin/bash
+      - -c
+      - >-
+        mkdir -p /tmp/kibana-config && cp -a /usr/share/kibana/config/. /tmp/kibana-config/
+        && export KBN_PATH_CONF=/tmp/kibana-config
+        && kibana-keystore create --silent < /dev/null
+        && kibana-keystore add elasticsearch.password --stdin --silent < /run/secrets/env/KIBANA_SYSTEM_PASSWORD
+        && exec /bin/tini -- /usr/local/bin/kibana-docker
+    environment:
+      ELASTICSEARCH_HOSTS: http://elasticsearch:9200
+      ELASTICSEARCH_USERNAME: kibana_system
+      SERVER_NAME: kibana
+      SERVER_PUBLICBASEURL: http://localhost:5601
+      TELEMETRY_OPTIN: "false"
+      TELEMETRY_ALLOWCHANGINGOPTINSTATUS: "false"
+      NEWSFEED_ENABLED: "false"
+    secrets:
+      - { source: kibana_system_password, target: /run/secrets/env/KIBANA_SYSTEM_PASSWORD }
+    tmpfs:
+      - /tmp:size=64m
+      # path.data: Kibana keeps its saved objects in Elasticsearch; here only its instance id.
+      - /usr/share/kibana/data:size=64m,uid=1000,gid=1000
+    ports: ["127.0.0.1:5601:5601"]
+    networks: [obs, data-search, devhost-kibana]
+    mem_limit: 1g
+    healthcheck:
+      # 503 until it is connected to Elasticsearch and ready; then 401 (the check sends no credentials).
+      test: ["CMD-SHELL", "curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:5601/api/status | grep -qE '^(200|401)$$'"]
+      interval: 10s
+      timeout: 5s
+      retries: 30
+      start_period: 60s
+    depends_on:
+      # kibana_system's password is set.
+      es-init: { condition: service_completed_successfully }
+
+  # Data view logs-surge-* and the saved searches (docker/observability/kibana/init.sh), on every `up`.
+  kibana-init:
+    profiles: [observability]
+    image: curlimages/curl:8.23.0@sha256:3fb7e13e5d179a845c97d78204f3f1064d1907037f26a3ebf91710571151fd93
+    entrypoint: ["/bin/sh", "/surge/init.sh"]
+    restart: "no"
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    read_only: true
+    tmpfs:
+      - /tmp:size=8m
+    pids_limit: 64
+    logging:
+      driver: json-file
+      options: { max-size: "1m", max-file: "2" }
+    secrets:
+      - { source: kibana_reader_password, target: /run/secrets/env/KIBANA_READER_PASSWORD }
+    volumes:
+      - ./docker/observability/kibana:/surge:ro
+    networks: [obs]
+    mem_limit: 64m
+    depends_on:
+      kibana: { condition: service_healthy }
+
+networks:
+  # The services and the observability containers. Internal, with a fixed subnet next to edge (10.30.250.0/24) and
+  # app (10.30.251.0/24), outside Docker's default address pools.
+  obs:
+    internal: true
+    ipam:
+      config:
+        - subnet: 10.30.252.0/24
+  # One per published UI (see the note at the top).
+  devhost-prometheus: {}
+  devhost-alertmanager: {}
+  devhost-grafana: {}
+  devhost-zipkin: {}
+  devhost-kibana: {}
+
+volumes:
+  prometheus-data:
+  alertmanager-data:
+  grafana-data:
+
+configs:
+  # Not a secret: the user name Prometheus scrapes as, the same variable compose.yaml gives the services.
+  metrics_user:
+    content: ${SURGE_METRICS_USER:-prometheus}
+
+# Made by docker/gen-secrets.sh (password files, mounted read-only only where they are used).
+secrets:
+  logstash_writer_password:
+    file: ./docker/secrets/logstash_writer_password
+  kibana_system_password:
+    file: ./docker/secrets/kibana_system_password
+  kibana_reader_password:
+    file: ./docker/secrets/kibana_reader_password
+  grafana_admin_password:
+    file: ./docker/secrets/grafana_admin_password
+  grafana_reader_password:
+    file: ./docker/secrets/grafana_reader_password

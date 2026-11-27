@@ -1,0 +1,46 @@
+# Grafana's data sources (compose.observability.yaml), provisioned read-only. The uids are fixed: dashboards refer to
+# them (Prometheus: uid "prometheus").
+apiVersion: 1
+
+datasources:
+  - name: Prometheus
+    uid: prometheus
+    type: prometheus
+    access: proxy
+    url: http://prometheus:9090
+    isDefault: true
+    editable: false
+    jsonData:
+      # The scrape interval of prometheus.yml: the smallest step a panel asks for.
+      timeInterval: 5s
+      httpMethod: POST
+
+  - name: Zipkin
+    uid: zipkin
+    type: zipkin
+    access: proxy
+    url: http://zipkin:9411
+    editable: false
+
+  # The services' logs (Logstash -> logs-surge-YYYY.MM.dd). Read as the user grafana_reader (docker/elasticsearch/
+  # init.sh: read on logs-surge-* only); Grafana reads its password from the secret file when it provisions this.
+  - name: Elasticsearch logs
+    uid: elasticsearch-logs
+    type: elasticsearch
+    access: proxy
+    url: http://elasticsearch:9200
+    editable: false
+    basicAuth: true
+    basicAuthUser: grafana_reader
+    jsonData:
+      index: logs-surge-*
+      timeField: "@timestamp"
+      logMessageField: message
+      logLevelField: level
+      # A log line's traceId opens that trace in Zipkin.
+      dataLinks:
+        - field: traceId
+          datasourceUid: zipkin
+          url: "$${__value.raw}"
+    secureJsonData:
+      basicAuthPassword: $__file{/run/secrets/env/GRAFANA_READER_PASSWORD}

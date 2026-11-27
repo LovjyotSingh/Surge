@@ -1,0 +1,202 @@
+# promtool unit tests for alerts.yml: one firing and one quiet case per alert.
+#
+#   docker run --rm -v "$PWD/docker/observability/prometheus:/p:ro" --entrypoint promtool \
+#       <the prometheus image of compose.observability.yaml> test rules /p/alerts.test.yml
+#
+# Series carry the labels prometheus.yml gives every scraped service: job, instance and service.
+
+rule_files:
+  - alerts.yml
+
+evaluation_interval: 15s
+
+tests:
+  # ------------------------------------------------------------------ CheckoutSlow
+  - name: CheckoutSlow fires once the checkout p95 has been above 1 s for a minute
+    interval: 15s
+    input_series:
+      # 10 checkouts per 15 s: 1 within 1 s, the other 9 between 1 s and 2.5 s, so p95 = 1 + 1.5 * 8.5 / 9 = 2.417 s.
+      - series: 'checkout_latency_seconds_bucket{job="surge",instance="booking-service:8081",service="booking-service",outcome="confirmed",le="0.5"}'
+        values: '0+0x20'
+      - series: 'checkout_latency_seconds_bucket{job="surge",instance="booking-service:8081",service="booking-service",outcome="confirmed",le="1.0"}'
+        values: '0+1x20'
+      - series: 'checkout_latency_seconds_bucket{job="surge",instance="booking-service:8081",service="booking-service",outcome="confirmed",le="2.5"}'
+        values: '0+10x20'
+      - series: 'checkout_latency_seconds_bucket{job="surge",instance="booking-service:8081",service="booking-service",outcome="confirmed",le="+Inf"}'
+        values: '0+10x20'
+    alert_rule_test:
+      # Slow from 15 s on, but not yet for a whole minute: pending, not firing.
+      - eval_time: 1m
+        alertname: CheckoutSlow
+        exp_alerts: []
+      - eval_time: 2m
+        alertname: CheckoutSlow
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              service: booking-service
+            exp_annotations:
+              summary: Checkout p95 latency is above 1 s
+              description: "The 95th percentile of checkout latency has been 2.417s, above 1 s, for a minute."
+
+  - name: CheckoutSlow stays quiet while checkouts are fast
+    interval: 15s
+    input_series:
+      # Every checkout within 0.5 s.
+      - series: 'checkout_latency_seconds_bucket{job="surge",instance="booking-service:8081",service="booking-service",outcome="confirmed",le="0.5"}'
+        values: '0+10x40'
+      - series: 'checkout_latency_seconds_bucket{job="surge",instance="booking-service:8081",service="booking-service",outcome="confirmed",le="1.0"}'
+        values: '0+10x40'
+      - series: 'checkout_latency_seconds_bucket{job="surge",instance="booking-service:8081",service="booking-service",outcome="confirmed",le="+Inf"}'
+        values: '0+10x40'
+    alert_rule_test:
+      - eval_time: 5m
+        alertname: CheckoutSlow
+        exp_alerts: []
+
+  # ------------------------------------------------------------------ PaymentCircuitOpen
+  - name: PaymentCircuitOpen fires as soon as booking's payment breaker opens
+    interval: 15s
+    input_series:
+      - series: 'resilience4j_circuitbreaker_state{job="surge",instance="booking-service:8081",service="booking-service",name="payment",state="closed"}'
+        values: '1 1 0 0'
+      - series: 'resilience4j_circuitbreaker_state{job="surge",instance="booking-service:8081",service="booking-service",name="payment",state="open"}'
+        values: '0 0 1 1'
+    alert_rule_test:
+      - eval_time: 15s
+        alertname: PaymentCircuitOpen
+        exp_alerts: []
+      - eval_time: 30s
+        alertname: PaymentCircuitOpen
+        exp_alerts:
+          - exp_labels:
+              severity: critical
+              job: surge
+              instance: booking-service:8081
+              service: booking-service
+              name: payment
+              state: open
+            exp_annotations:
+              summary: booking-service's payment circuit breaker is open
+              description: "Checkouts fail fast (503 payment-unavailable) until a trial call to payment-service succeeds."
+
+  - name: PaymentCircuitOpen stays quiet while the payment breaker is closed, even with a gateway breaker open
+    interval: 15s
+    input_series:
+      - series: 'resilience4j_circuitbreaker_state{job="surge",instance="booking-service:8081",service="booking-service",name="payment",state="closed"}'
+        values: '1x10'
+      - series: 'resilience4j_circuitbreaker_state{job="surge",instance="booking-service:8081",service="booking-service",name="payment",state="open"}'
+        values: '0x10'
+      - series: 'resilience4j_circuitbreaker_state{job="surge",instance="gateway:8085",service="gateway",name="booking",state="open"}'
+        values: '1x10'
+    alert_rule_test:
+      - eval_time: 2m
+        alertname: PaymentCircuitOpen
+        exp_alerts: []
+
+  # ------------------------------------------------------------------ HighErrorRate
+  - name: HighErrorRate fires for the one service whose 5xx share stays above 5 % for 2 minutes
+    interval: 15s
+    input_series:
+      # booking: 1 of 6 API requests fails (16.67 %). Its scrapes and health checks (always 200) are not counted:
+      # with them the share would be 1 / 106, under 5 %.
+      - series: 'http_server_requests_seconds_count{job="surge",instance="booking-service:8081",service="booking-service",method="POST",uri="/api/bookings/{id}/checkout",status="500",outcome="SERVER_ERROR",error="none",exception="none"}'
+        values: '0+1x20'
+      - series: 'http_server_requests_seconds_count{job="surge",instance="booking-service:8081",service="booking-service",method="POST",uri="/api/bookings/{id}/checkout",status="200",outcome="SUCCESS",error="none",exception="none"}'
+        values: '0+5x20'
+      - series: 'http_server_requests_seconds_count{job="surge",instance="booking-service:8081",service="booking-service",method="GET",uri="/actuator/prometheus",status="200",outcome="SUCCESS",error="none",exception="none"}'
+        values: '0+100x20'
+      # gateway: no 5xx at all.
+      - series: 'http_server_requests_seconds_count{job="surge",instance="gateway:8085",service="gateway",method="POST",uri="/api/bookings/**",status="200",outcome="SUCCESS",error="none",exception="none"}'
+        values: '0+6x20'
+    alert_rule_test:
+      # Failing from 15 s on, not yet for 2 minutes: pending.
+      - eval_time: 2m
+        alertname: HighErrorRate
+        exp_alerts: []
+      - eval_time: 3m
+        alertname: HighErrorRate
+        exp_alerts:
+          - exp_labels:
+              severity: critical
+              service: booking-service
+            exp_annotations:
+              summary: booking-service answers more than 5 % of requests with 5xx
+              description: "16.67% of booking-service's requests (scrapes and health checks excluded) failed with a 5xx status over the last minute."
+
+  - name: HighErrorRate stays quiet at a 5xx share under 5 %
+    interval: 15s
+    input_series:
+      # 1 of 51 (1.96 %).
+      - series: 'http_server_requests_seconds_count{job="surge",instance="booking-service:8081",service="booking-service",method="POST",uri="/api/bookings/{id}/checkout",status="500",outcome="SERVER_ERROR",error="none",exception="none"}'
+        values: '0+1x40'
+      - series: 'http_server_requests_seconds_count{job="surge",instance="booking-service:8081",service="booking-service",method="POST",uri="/api/bookings/{id}/checkout",status="200",outcome="SUCCESS",error="none",exception="none"}'
+        values: '0+50x40'
+    alert_rule_test:
+      - eval_time: 5m
+        alertname: HighErrorRate
+        exp_alerts: []
+
+  # ------------------------------------------------------------------ OutboxBacklog
+  - name: OutboxBacklog fires once more than 500 rows have waited for a minute
+    interval: 15s
+    input_series:
+      - series: 'outbox_backlog{job="surge",instance="booking-service:8081",service="booking-service"}'
+        values: '600x20'
+    alert_rule_test:
+      - eval_time: 30s
+        alertname: OutboxBacklog
+        exp_alerts: []
+      - eval_time: 2m
+        alertname: OutboxBacklog
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              job: surge
+              instance: booking-service:8081
+              service: booking-service
+            exp_annotations:
+              summary: booking-service's outbox is backing up
+              description: "600 outbox rows of booking-service are waiting to be published (more than 500 for a minute)."
+
+  - name: OutboxBacklog stays quiet at exactly 500 waiting rows
+    interval: 15s
+    input_series:
+      - series: 'outbox_backlog{job="surge",instance="catalog-service:8083",service="catalog-service"}'
+        values: '500x20'
+    alert_rule_test:
+      - eval_time: 4m
+        alertname: OutboxBacklog
+        exp_alerts: []
+
+  # ------------------------------------------------------------------ SeatsOversold
+  - name: SeatsOversold fires at the first oversold seat
+    interval: 15s
+    input_series:
+      - series: 'seats_oversold{job="surge",instance="booking-service:8081",service="booking-service"}'
+        values: '0 0 1 1'
+    alert_rule_test:
+      - eval_time: 15s
+        alertname: SeatsOversold
+        exp_alerts: []
+      - eval_time: 30s
+        alertname: SeatsOversold
+        exp_alerts:
+          - exp_labels:
+              severity: critical
+              job: surge
+              instance: booking-service:8081
+              service: booking-service
+            exp_annotations:
+              summary: Seats are oversold
+              description: "1 order line(s) sell a seat that another order line already sold."
+
+  - name: SeatsOversold stays quiet at 0
+    interval: 15s
+    input_series:
+      - series: 'seats_oversold{job="surge",instance="booking-service:8081",service="booking-service"}'
+        values: '0x20'
+    alert_rule_test:
+      - eval_time: 4m
+        alertname: SeatsOversold
+        exp_alerts: []

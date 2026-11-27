@@ -1,0 +1,29 @@
+# Alertmanager for compose.observability.yaml: every alert from Prometheus (docker/observability/prometheus/alerts.yml)
+# becomes an email to Mailpit (compose.dev.yaml), which shows it at http://localhost:8025. Phase 4's ai-service will
+# take this receiver's place.
+#
+# Mailpit's SMTP listener (mailpit:1025) needs neither authentication nor TLS, and Alertmanager reaches it over the
+# internal mail-api network only, so the mail never leaves the machine.
+
+global:
+  smtp_smarthost: mailpit:1025
+  smtp_from: alerts@surge.local
+  smtp_hello: alertmanager
+  smtp_require_tls: false
+  resolve_timeout: 5m
+
+route:
+  receiver: ops-email
+  # One email per alert and service; a new alert joins its group within 10 s, a changed group mails again after 1 m,
+  # and a still-firing group is repeated every 4 h.
+  group_by: [alertname, service]
+  group_wait: 10s
+  group_interval: 1m
+  repeat_interval: 4h
+
+receivers:
+  - name: ops-email
+    email_configs:
+      - to: ops@surge.local
+        send_resolved: true
+

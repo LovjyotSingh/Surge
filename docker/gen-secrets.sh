@@ -9,7 +9,11 @@
 #                                         kafka_{admin,booking,catalog,notification}_password, elastic_password,
 #                                         elasticsearch_catalog_password, eureka_password, config_password,
 #                                         surge_admin_password, surge_ticket_qr_key, s3_access_key, s3_secret_key,
-#                                         metrics_password (what Prometheus scrapes /actuator/prometheus with).
+#                                         metrics_password (what Prometheus scrapes /actuator/prometheus with),
+#                                         and for compose.observability.yaml only: logstash_writer_password,
+#                                         kibana_system_password, kibana_reader_password (you sign in to Kibana
+#                                         as kibana_reader), grafana_admin_password (Grafana user admin) and
+#                                         grafana_reader_password (Grafana's Elasticsearch log data source).
 #                                         compose.yaml mounts each one only where it is used, at
 #                                         /run/secrets/env/<VARIABLE>, never as an environment variable (which
 #                                         docker inspect would show).
@@ -43,7 +47,10 @@
 #             admin password follow their files once their containers are recreated (docker compose up -d
 #             --force-recreate). MySQL users and the "elastic" password are set only when their volumes are created:
 #             change them in the store first (ALTER USER / elasticsearch-reset-password) or start from new volumes
-#             (down -v). New JWT keys sign everyone out; new internal keys need every service recreated.
+#             (down -v). New JWT keys sign everyone out; new internal keys need every service recreated. The
+#             observability passwords (compose.observability.yaml) follow their files once es-init and their users'
+#             containers are recreated, except Grafana's admin password: Grafana sets it only when its volume is new
+#             (grafana cli admin reset-admin-password, or remove the grafana-data volume).
 #
 # Needs: openssl, and a JDK (java on PATH or JAVA_HOME) whenever keys are generated: the key scripts run ./mvnw. It
 # checks both before writing anything. Works on Linux, macOS and Git Bash.
@@ -80,7 +87,11 @@ passwords="mysql_root_password mysql_auth_password mysql_booking_password mysql_
 mysql_notification_password redis_booking_password redis_gateway_password rabbit_admin_password
 rabbit_booking_password rabbit_notification_password kafka_admin_password kafka_booking_password
 kafka_catalog_password kafka_notification_password elastic_password elasticsearch_catalog_password eureka_password
-config_password surge_admin_password surge_ticket_qr_key s3_access_key s3_secret_key metrics_password"
+config_password surge_admin_password surge_ticket_qr_key s3_access_key s3_secret_key metrics_password
+logstash_writer_password kibana_system_password kibana_reader_password grafana_admin_password grafana_reader_password"
+# Added after S10: a .env from before S10 never held them, so they are generated, not moved.
+after_s10="metrics_password logstash_writer_password kibana_system_password kibana_reader_password
+grafana_admin_password grafana_reader_password"
 # Written once, then only by you (see "Provider secrets" above).
 provider_secrets="s3_access_key s3_secret_key"
 # The .env lines this script owns; every other line of an existing .env is kept.
@@ -200,8 +211,8 @@ if [ "$force" -ne 1 ] && [ -f "$env_file" ] && grep -q '^MYSQL_ROOT_PASSWORD=' "
     # A .env from before S10: move each password into its file, unchanged, so the running stack keeps working.
     for name in $passwords; do
         [ ! -e "$secrets/$name" ] || continue
-        if [ "$name" = metrics_password ]; then
-            # new after S10: there is no old value to move
+        if contains "$name" "$after_s10"; then
+            # there is no old value to move
             write_password "$name" "$(openssl rand -hex 24)"
             continue
         fi
