@@ -2,9 +2,10 @@
 # to Alertmanager.
 #
 # Each service serves /actuator/prometheus only to one HTTP Basic user: SURGE_METRICS_USER (compose.yaml, default
-# prometheus), with the password in docker/secrets/metrics_password. compose.observability.yaml mounts both: the
-# user name at /run/configs/metrics_user (from the same SURGE_METRICS_USER) and the password at
-# /run/secrets/metrics_password. config-server and discovery have no metrics endpoint (health only): not scraped.
+# prometheus), with the password in docker/secrets/metrics_password. compose.observability.yaml provides both: the
+# container writes the user name to /tmp/metrics_user at start (from the same SURGE_METRICS_USER) and mounts the
+# password at /run/secrets/metrics_password. config-server and discovery have no metrics endpoint (health only): not
+# scraped.
 #
 # Every series gets job="surge", instance="<host>:<port>" and service="<compose service name>" (the dashboards and
 # alerts group by service).
@@ -26,7 +27,7 @@ scrape_configs:
   - job_name: surge
     metrics_path: /actuator/prometheus
     basic_auth:
-      username_file: /run/configs/metrics_user
+      username_file: /tmp/metrics_user
       password_file: /run/secrets/metrics_password
     # Names and ports from compose.yaml (each service's server.port); reached over the app network.
     static_configs:

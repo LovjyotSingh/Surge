@@ -22,8 +22,8 @@ datasources:
     url: http://zipkin:9411
     editable: false
 
-  # The services' logs (Logstash -> logs-surge-YYYY.MM.dd). Read as the user grafana_reader (docker/elasticsearch/
-  # init.sh: read on logs-surge-* only); Grafana reads its password from the secret file when it provisions this.
+  # The services' logs (Logstash -> logs-surge-YYYY.MM.dd). Read as the user grafana_reader (es-obs-init: read on
+  # logs-surge-* only); Grafana reads its password from the secret file when it provisions this.
   - name: Elasticsearch logs
     uid: elasticsearch-logs
     type: elasticsearch

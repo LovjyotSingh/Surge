@@ -6,7 +6,7 @@
 #   searches    "By trace ID", "By request ID", "Errors by service"
 #               (columns service, level, traceId, requestId, message)
 #
-# It signs in as kibana_reader (docker/elasticsearch/init.sh: kibana_admin plus read on logs-surge-*), the user you
+# It signs in as kibana_reader (es-obs-init: kibana_admin plus read on logs-surge-*), the user you
 # sign in to Kibana with. A search you change in Kibana is reset on the next `up`: save your own under another name.
 set -eu
 

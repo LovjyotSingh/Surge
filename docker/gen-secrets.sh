@@ -48,7 +48,7 @@
 #             --force-recreate). MySQL users and the "elastic" password are set only when their volumes are created:
 #             change them in the store first (ALTER USER / elasticsearch-reset-password) or start from new volumes
 #             (down -v). New JWT keys sign everyone out; new internal keys need every service recreated. The
-#             observability passwords (compose.observability.yaml) follow their files once es-init and their users'
+#             observability passwords (compose.observability.yaml) follow their files once es-obs-init and their users'
 #             containers are recreated, except Grafana's admin password: Grafana sets it only when its volume is new
 #             (grafana cli admin reset-admin-password, or remove the grafana-data volume).
 #

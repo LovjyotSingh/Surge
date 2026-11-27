@@ -12,8 +12,7 @@
 #
 # A development and demo overlay, like compose.dev.yaml, and always used on top of it: Alertmanager mails Mailpit over
 # compose.dev.yaml's mail-api network. Never on a server: Prometheus, Alertmanager and Zipkin have no sign-in (they
-# are published on 127.0.0.1 only), and every request is traced (SURGE_TRACING_SAMPLING, default 1.0). Needs Docker
-# Compose 2.23.1 or newer (a config with inline content).
+# are published on 127.0.0.1 only), and every request is traced (SURGE_TRACING_SAMPLING, default 1.0).
 #
 # What it adds:
 #   - prometheus scrapes the six Spring services' /actuator/prometheus every 5 s over the app network as
@@ -22,10 +21,11 @@
 #     docker/observability/grafana). config-server and discovery are not scraped or traced (health only).
 #   - Every Spring service sends its spans to zipkin (in memory: gone on restart) and its JSON log lines to logstash,
 #     which writes them to the existing Elasticsearch as logs-surge-YYYY.MM.dd (kept 7 days); kibana shows them, and
-#     the one-shot kibana-init creates the data view and saved searches. es-init (compose.yaml) gets four more password
-#     files and creates the least-privilege users for this (docker/elasticsearch/init.sh).
+#     the one-shot kibana-init creates the data view and saved searches. The one-shot es-obs-init creates the index
+#     template, retention and least-privilege users for this (docker/observability/elasticsearch/init.sh).
 #   - Nothing in the product depends on these containers: a service whose Zipkin or Logstash is down drops spans and
-#     log lines and keeps serving. Without this file, nothing above exists and nothing is sent anywhere.
+#     log lines and keeps serving, and compose.yaml's es-init is untouched (a failed es-obs-init stops only logstash,
+#     kibana, kibana-init and grafana). Without this file, nothing above exists and nothing is sent anywhere.
 #
 # Networks: obs (internal) joins the services to zipkin and logstash and the observability containers to each other.
 # prometheus also joins app (to scrape), logstash, kibana and grafana join data-search (Elasticsearch), alertmanager
@@ -94,28 +94,57 @@ services:
     networks:
       obs: {}
 
-  # The users logstash_writer, kibana_reader and grafana_reader, kibana_system's password, and the logs-surge index
-  # template and retention (docker/elasticsearch/init.sh does this only when these files are mounted).
-  es-init:
+  # One-shot, on every `up` (idempotent): the logs-surge index template and retention, the users logstash_writer,
+  # kibana_reader and grafana_reader, and kibana_system's password (docker/observability/elasticsearch/init.sh). Its
+  # own container, not compose.yaml's es-init, so a failure here never keeps catalog-service from starting.
+  es-obs-init:
+    profiles: [observability]
+    image: docker.elastic.co/elasticsearch/elasticsearch:9.2.8@sha256:f6c331bc14f54c32ce956d0f35cf17a2d302214bdf89b7234e5c9ada09602357
+    entrypoint: ["/bin/bash", "/surge/init.sh"]
+    # compose.yaml's x-one-shot (anchors do not cross files).
+    restart: "no"
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    read_only: true
+    tmpfs:
+      - /tmp:size=32m
+    pids_limit: 256
+    logging:
+      driver: json-file
+      options: { max-size: "1m", max-file: "2" }
     secrets:
+      - { source: elastic_password, target: /run/secrets/env/ELASTIC_PASSWORD }
       - { source: logstash_writer_password, target: /run/secrets/env/LOGSTASH_WRITER_PASSWORD }
       - { source: kibana_system_password, target: /run/secrets/env/KIBANA_SYSTEM_PASSWORD }
       - { source: kibana_reader_password, target: /run/secrets/env/KIBANA_READER_PASSWORD }
       - { source: grafana_reader_password, target: /run/secrets/env/GRAFANA_READER_PASSWORD }
+    volumes:
+      - ./docker/observability/elasticsearch:/surge:ro
+    networks: [data-search]
+    mem_limit: 128m
+    depends_on:
+      elasticsearch: { condition: service_healthy }
 
   # ---------------------------------------------------------------- metrics and alerts
   prometheus:
     <<: *obs
     image: prom/prometheus:v3.16.0@sha256:e04987641b57704f408e31f6373ba4138ecf27cb4a165d24aabb6c38fddd0f06
+    # Writes the scrape user name to /tmp/metrics_user (prometheus.yml: username_file) from the same SURGE_METRICS_USER
+    # the services get, then runs Prometheus with the arguments below. ($$ is a literal $ for Compose.)
+    entrypoint:
+      - /bin/sh
+      - -c
+      - printf '%s' "$$SURGE_METRICS_USER" > /tmp/metrics_user && exec /bin/prometheus "$$@"
+      - prometheus
     command:
       - --config.file=/etc/prometheus/prometheus.yml
       - --storage.tsdb.path=/prometheus
       - --storage.tsdb.retention.time=7d
       - --storage.tsdb.retention.size=2GB
       - --web.external-url=http://localhost:9091
-    configs:
-      # The scrape user name (prometheus.yml: username_file), so it always matches the services' SURGE_METRICS_USER.
-      - { source: metrics_user, target: /run/configs/metrics_user }
+    environment:
+      # Not a secret: the user name, as in compose.yaml's x-spring-env.
+      SURGE_METRICS_USER: ${SURGE_METRICS_USER:-prometheus}
     secrets:
       - { source: metrics_password, target: /run/secrets/metrics_password }
     volumes:
@@ -189,6 +218,9 @@ services:
       timeout: 5s
       retries: 12
       start_period: 20s
+    depends_on:
+      # grafana_reader (the log data source's user) exists.
+      es-obs-init: { condition: service_completed_successfully }
 
   # ---------------------------------------------------------------- traces
   zipkin:
@@ -200,10 +232,12 @@ services:
       STORAGE_TYPE: mem
       MEM_MAX_SPANS: "150000"
       JAVA_OPTS: "-Xms256m -Xmx512m -XX:+ExitOnOutOfMemoryError"
+      # For the image's own health check (GET /health every 5 s), which otherwise uses `hostname -i`: with two
+      # networks that is two addresses, and the check never passes.
+      HEALTHCHECK_IP: 127.0.0.1
     ports: ["127.0.0.1:9411:9411"]
     networks: [obs, devhost-zipkin]
     mem_limit: 768m
-    # Health check: the image's own (GET /health every 5 s).
 
   # ---------------------------------------------------------------- logs
   logstash:
@@ -247,8 +281,8 @@ services:
       retries: 12
       start_period: 90s
     depends_on:
-      # logstash_writer exists before the first bulk request.
-      es-init: { condition: service_completed_successfully }
+      # logstash_writer and the index template exist before the first bulk request.
+      es-obs-init: { condition: service_completed_successfully }
 
   kibana:
     <<: *obs
@@ -290,7 +324,7 @@ services:
       start_period: 60s
     depends_on:
       # kibana_system's password is set.
-      es-init: { condition: service_completed_successfully }
+      es-obs-init: { condition: service_completed_successfully }
 
   # Data view logs-surge-* and the saved searches (docker/observability/kibana/init.sh), on every `up`.
   kibana-init:
@@ -314,6 +348,8 @@ services:
     networks: [obs]
     mem_limit: 64m
     depends_on:
+      # kibana_reader exists.
+      es-obs-init: { condition: service_completed_successfully }
       kibana: { condition: service_healthy }
 
 networks:
@@ -335,11 +371,6 @@ volumes:
   prometheus-data:
   alertmanager-data:
   grafana-data:
-
-configs:
-  # Not a secret: the user name Prometheus scrapes as, the same variable compose.yaml gives the services.
-  metrics_user:
-    content: ${SURGE_METRICS_USER:-prometheus}
 
 # Made by docker/gen-secrets.sh (password files, mounted read-only only where they are used).
 secrets:
