@@ -38,11 +38,15 @@ public class OutboxRelay {
         List<OutboxMessage> batch = repository.lockUnpublished(batchSize);
         int published = 0;
         for (OutboxMessage message : batch) {
-            try (OutboxTraceContext.Scope ignored = traceContext.open(message)) {
+            OutboxTraceContext.Scope scope = traceContext.open(message);
+            try {
                 publisher.publish(message);
             } catch (RuntimeException e) {
+                scope.error(e);
                 log.warn("outbox publish failed id={} type={}; stopping batch", message.getId(), message.getType(), e);
                 break;
+            } finally {
+                scope.close();
             }
             message.setPublishedAt(clock.instant());
             published++;

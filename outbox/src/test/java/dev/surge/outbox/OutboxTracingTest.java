@@ -39,6 +39,8 @@ class OutboxTracingTest {
     private static final String WRITER_TRACE_ID = "4bf92f3577b34da6a3ce929d0e0e4736";
     private static final String WRITER_TRACEPARENT = "00-" + WRITER_TRACE_ID + "-00f067aa0ba902b7-01";
 
+    private final InMemorySpanExporter exporter = InMemorySpanExporter.create();
+    private final AtomicReference<RuntimeException> publishFailure = new AtomicReference<>();
     private Tracer tracer;
     private Propagator propagator;
     private OutboxRepository repository;
@@ -52,7 +54,7 @@ class OutboxTracingTest {
     void setUp() {
         OpenTelemetrySdk otel = OpenTelemetrySdk.builder()
                 .setTracerProvider(SdkTracerProvider.builder()
-                        .addSpanProcessor(SimpleSpanProcessor.create(InMemorySpanExporter.create())).build())
+                        .addSpanProcessor(SimpleSpanProcessor.create(exporter)).build())
                 .setPropagators(ContextPropagators.create(W3CTraceContextPropagator.getInstance()))
                 .build();
         io.opentelemetry.api.trace.Tracer otelTracer = otel.getTracer("test");
@@ -62,6 +64,9 @@ class OutboxTracingTest {
         repository = mock(OutboxRepository.class);
         // What the Kafka observation does: inject whatever span is current when the record is sent.
         OutboxPublisher publisher = message -> {
+            if (publishFailure.get() != null) {
+                throw publishFailure.get();
+            }
             Map<String, String> headers = new HashMap<>();
             Span current = tracer.currentSpan();
             publishedTraceId.set(current == null ? null : current.context().traceId());
@@ -168,5 +173,29 @@ class OutboxTracingTest {
 
         assertThat(publishedTraceId.get()).isEqualTo("published");
         assertThat(message.getPublishedAt()).isNotNull();
+    }
+
+    @Test
+    void aFailedPublishLeavesNoScopeBehindAndTheRowUnpublished() {
+        OutboxMessage message = row(WRITER_TRACEPARENT);
+        publishFailure.set(new IllegalStateException("broker down"));
+
+        assertThat(relay.relayBatch()).isZero();
+
+        assertThat(tracer.currentSpan()).isNull();
+        assertThat(message.getPublishedAt()).isNull();
+    }
+
+    @Test
+    void aFailedPublishIsRecordedOnTheSpan() {
+        row(WRITER_TRACEPARENT);
+        publishFailure.set(new IllegalStateException("broker down"));
+
+        relay.relayBatch();
+
+        assertThat(exporter.getFinishedSpanItems()).singleElement().satisfies(span -> {
+            assertThat(span.getName()).isEqualTo("outbox publish");
+            assertThat(span.getStatus().getStatusCode()).isEqualTo(io.opentelemetry.api.trace.StatusCode.ERROR);
+        });
     }
 }

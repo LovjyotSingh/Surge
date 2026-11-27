@@ -19,7 +19,10 @@ public class OutboxTraceContext {
     private static final Logger log = LoggerFactory.getLogger(OutboxTraceContext.class);
     private static final String HEADER = "traceparent";
     private static final Pattern TRACEPARENT = Pattern.compile("00-[0-9a-f]{32}-[0-9a-f]{16}-[0-9a-f]{2}");
-    private static final Scope NONE = () -> { };
+    private static final Scope NONE = new Scope() {
+        @Override
+        public void close() { }
+    };
 
     private final Tracer tracer;
     private final Propagator propagator;
@@ -71,13 +74,25 @@ public class OutboxTraceContext {
             }
             Span span = builder.name("outbox publish").kind(Span.Kind.PRODUCER).start();
             Tracer.SpanInScope inScope = tracer.withSpan(span);
-            return () -> {
-                try {
-                    inScope.close();
-                } catch (RuntimeException e) {
-                    log.debug("could not close the outbox publish scope", e);
-                } finally {
-                    span.end();
+            return new Scope() {
+                @Override
+                public void error(Throwable error) {
+                    try {
+                        span.error(error);
+                    } catch (RuntimeException e) {
+                        log.debug("could not record the publish failure on the span", e);
+                    }
+                }
+
+                @Override
+                public void close() {
+                    try {
+                        inScope.close();
+                    } catch (RuntimeException e) {
+                        log.debug("could not close the outbox publish scope", e);
+                    } finally {
+                        span.end();
+                    }
                 }
             };
         } catch (RuntimeException e) {
@@ -86,9 +101,11 @@ public class OutboxTraceContext {
         }
     }
 
-    /** Closing never throws. */
-    @FunctionalInterface
+    /** The publish span while it is current. Neither method throws. */
     public interface Scope extends AutoCloseable {
+        /** Marks the span as failed; call before close. */
+        default void error(Throwable error) { }
+
         @Override
         void close();
     }
