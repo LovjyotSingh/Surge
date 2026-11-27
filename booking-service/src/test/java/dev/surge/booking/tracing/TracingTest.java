@@ -17,13 +17,14 @@ import dev.surge.booking.support.RecordedSpans;
 import dev.surge.booking.support.TestData;
 import dev.surge.common.security.InternalTokenSigner;
 import io.micrometer.core.instrument.MeterRegistry;
+import io.micrometer.tracing.otel.bridge.CompositeSpanExporter;
 import io.opentelemetry.api.common.AttributeKey;
 import io.opentelemetry.api.trace.SpanKind;
 import io.opentelemetry.exporter.zipkin.ZipkinSpanExporter;
 import io.opentelemetry.sdk.trace.SdkTracerProvider;
 import io.opentelemetry.sdk.trace.data.SpanData;
-import io.opentelemetry.sdk.trace.export.SpanExporter;
-import java.time.Duration;
+import io.opentelemetry.sdk.trace.export.BatchSpanProcessor;
+import io.opentelemetry.sdk.trace.export.SimpleSpanProcessor;
 import java.util.UUID;
 import java.util.concurrent.TimeUnit;
 import java.util.regex.Matcher;
@@ -34,8 +35,9 @@ import mockwebserver3.RecordedRequest;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
-import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.boot.micrometer.tracing.opentelemetry.autoconfigure.SpanExporters;
+import org.springframework.boot.micrometer.tracing.opentelemetry.autoconfigure.SpanProcessors;
 import org.springframework.boot.restclient.autoconfigure.RestClientBuilderConfigurer;
 import org.springframework.boot.zipkin.autoconfigure.ZipkinConnectionDetails;
 import org.springframework.http.MediaType;
@@ -67,7 +69,9 @@ class TracingTest {
     @Autowired InternalTokenSigner signer;
     @Autowired RecordedSpans spans;
     @Autowired MeterRegistry meters;
-    @Autowired ObjectProvider<SpanExporter> exporters;
+    /** What Boot builds the tracer provider from, and what its batch processor exports to. */
+    @Autowired SpanProcessors spanProcessors;
+    @Autowired SpanExporters spanExporters;
     @Autowired ZipkinConnectionDetails zipkin;
     @Autowired SdkTracerProvider tracerProvider;
 
@@ -152,14 +156,21 @@ class TracingTest {
     @Test
     void requestsSucceedWhenZipkinIsDown() throws Exception {
         // the export is really on in this context, aimed at a port nothing listens on
-        assertThat(exporters.stream()).hasAtLeastOneElementOfType(ZipkinSpanExporter.class);
+        assertThat(spanExporters.list()).hasAtLeastOneElementOfType(ZipkinSpanExporter.class);
         assertThat(zipkin.getSpanEndpoint()).isEqualTo(IntegrationTest.ZIPKIN_DOWN);
+        // ...and a request never waits for it: the exporters are reached only through Boot's BatchSpanProcessor (its
+        // own thread, a bounded queue that drops when full). No SimpleSpanProcessor, or any other processor that
+        // exports while the span ends, i.e. on the request's thread: only the test's in-memory RecordedSpans.
+        assertThat(spanProcessors.list()).as("the tracer provider's span processors")
+                .noneMatch(SimpleSpanProcessor.class::isInstance)
+                .allMatch(p -> p instanceof BatchSpanProcessor || p instanceof RecordedSpans)
+                .filteredOn(BatchSpanProcessor.class::isInstance).singleElement()
+                .satisfies(batch -> assertThat(((BatchSpanProcessor) batch).getSpanExporter())
+                        .as("the batch processor feeds Boot's composite of the exporters")
+                        .isInstanceOf(CompositeSpanExporter.class));
 
         String holdId = hold("u-trace-2", 4);
-        long started = System.nanoTime();
         checkout("u-trace-2", holdId).andExpect(status().isCreated());
-        // spans are exported in the background: Zipkin's connect (1 s) or read (10 s) timeout never reaches a request
-        assertThat(Duration.ofNanos(System.nanoTime() - started)).isLessThan(Duration.ofSeconds(3));
 
         // send everything queued to the dead Zipkin now: it fails on the exporter's thread, and nothing else notices
         assertThat(tracerProvider.forceFlush().join(15, TimeUnit.SECONDS).isDone()).isTrue();

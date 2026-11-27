@@ -7,7 +7,9 @@ import dev.surge.gateway.support.RecordedSpans;
 import io.micrometer.core.instrument.MeterRegistry;
 import io.opentelemetry.api.common.AttributeKey;
 import io.opentelemetry.api.trace.SpanKind;
+import io.opentelemetry.exporter.zipkin.ZipkinSpanExporter;
 import io.opentelemetry.sdk.trace.data.SpanData;
+import io.opentelemetry.sdk.trace.export.SpanExporter;
 import java.time.Duration;
 import java.util.HexFormat;
 import java.util.UUID;
@@ -18,7 +20,9 @@ import java.util.regex.Pattern;
 import mockwebserver3.RecordedRequest;
 import org.junit.jupiter.api.Test;
 import org.slf4j.MDC;
+import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.core.env.Environment;
 import org.springframework.mock.http.server.reactive.MockServerHttpRequest;
 import org.springframework.mock.web.server.MockServerWebExchange;
 import reactor.core.publisher.Mono;
@@ -42,6 +46,12 @@ class TracePropagationTest extends GatewayTestBase {
     @Autowired
     private RequestIdFilter requestIds;
 
+    @Autowired
+    private ObjectProvider<SpanExporter> exporters;
+
+    @Autowired
+    private Environment environment;
+
     /** The one traceparent the service received, checked for W3C form: [traceId, parentId]. */
     private static String[] traceparentOf(RecordedRequest seen) {
         assertThat(seen).as("the downstream service received the request").isNotNull();
@@ -54,6 +64,18 @@ class TracePropagationTest extends GatewayTestBase {
     private SpanData serverSpanOf(String traceId) {
         return spans.await("the gateway's server span of trace " + traceId,
                 s -> s.getKind() == SpanKind.SERVER && s.getTraceId().equals(traceId));
+    }
+
+    /**
+     * The gateway's test context leaves {@code SURGE_ZIPKIN_ENDPOINT} unset, as a stack without the observability
+     * overlay does: common's {@code ZipkinExportGate} has switched the Zipkin export off after the config data was
+     * loaded, so there is no exporter to fail. Tracing itself still works (the other tests here).
+     */
+    @Test
+    void aBlankZipkinEndpointMeansNoExporter() {
+        assertThat(exporters.stream()).noneMatch(ZipkinSpanExporter.class::isInstance);
+        assertThat(environment.getProperty("management.tracing.export.zipkin.endpoint")).isEmpty();
+        assertThat(environment.getProperty("management.tracing.export.zipkin.enabled")).isEqualTo("false");
     }
 
     @Test
