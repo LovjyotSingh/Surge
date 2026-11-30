@@ -36,7 +36,7 @@ RUN --mount=type=cache,id=surge-m2-repository,target=/root/.m2/repository,sharin
     cp "$jars" /tmp/app.jar; \
     java -Djarmode=tools -jar /tmp/app.jar extract --layers --launcher --destination /tmp/extracted
 
-FROM eclipse-temurin:25.0.5_8-jre-noble@sha256:e3b6f7887a50f20d8f07abf279d8a81a5953fb398a9555bd9edd56b9bd15968c
+FROM eclipse-temurin:26.0.2.1_1-jre-noble@sha256:adfd44c114916dc79fa9a24087fbac34252096edb9892d1c2d9d82db3f8947b3
 ARG PORT
 RUN if [ -z "${PORT:-}" ]; then echo "PORT build arg is required" >&2; exit 1; fi; \
     groupadd --system --gid 10001 surge \
