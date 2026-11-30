@@ -379,7 +379,7 @@
       "id": 9,
       "type": "timeseries",
       "title": "Kafka consumer lag",
-      "description": "Largest records lag of any partition a service's consumers read.",
+      "description": "Current records lag of the partition furthest behind, per service (records_lag: always a number, where records_lag_max is NaN for a consumer with no recent fetches).",
       "datasource": {
         "type": "prometheus",
         "uid": "prometheus"
@@ -396,7 +396,7 @@
             "type": "prometheus",
             "uid": "prometheus"
           },
-          "expr": "max by (service) (kafka_consumer_fetch_manager_records_lag_max)",
+          "expr": "max by (service) (kafka_consumer_fetch_manager_records_lag)",
           "legendFormat": "{{service}}",
           "refId": "A"
         }
