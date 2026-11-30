@@ -3,6 +3,7 @@ package dev.surge.common.logging;
 import static org.assertj.core.api.Assertions.assertThat;
 
 import ch.qos.logback.classic.Logger;
+import ch.qos.logback.classic.LoggerContext;
 import ch.qos.logback.classic.spi.ILoggingEvent;
 import ch.qos.logback.core.Appender;
 import net.logstash.logback.appender.LogstashTcpSocketAppender;
@@ -69,6 +70,9 @@ class LogstashShippingTest {
 
     @Test
     void aLogLineIsJsonWithServiceAndMdc() throws Exception {
+        LoggerContext logback = (LoggerContext) LoggerFactory.getILoggerFactory();
+        String pid = logback.getProperty("PID");
+        String pattern = logback.getProperty("CONSOLE_LOG_PATTERN");
         try (ServerSocket logstash = new ServerSocket(0)) {
             logstash.setSoTimeout(10_000);
             runner.withPropertyValues("surge.logging.logstash.destination=localhost:" + logstash.getLocalPort())
@@ -76,6 +80,10 @@ class LogstashShippingTest {
                         MDC.put("traceId", "4bf92f3577b34da6a3ce929d0e0e4736");
                         MDC.put("spanId", "00f067aa0ba902b7");
                         MDC.put("requestId", "req-42");
+                        // what Boot's logging system puts in the Logback context, and an MDC key of some library
+                        logback.putProperty("PID", "4242");
+                        logback.putProperty("CONSOLE_LOG_PATTERN", "%d %m%n");
+                        MDC.put("userEmail", "someone@example.com");
                         try {
                             LOG.info("shipped {}", "line");
                         } finally {
@@ -90,7 +98,15 @@ class LogstashShippingTest {
                         assertThat(line.get("traceId").asString()).isEqualTo("4bf92f3577b34da6a3ce929d0e0e4736");
                         assertThat(line.get("spanId").asString()).isEqualTo("00f067aa0ba902b7");
                         assertThat(line.get("requestId").asString()).isEqualTo("req-42");
+                        // only those three MDC keys, and nothing from the Logback context
+                        assertThat(line.has("userEmail")).as("an MDC key outside the include list").isFalse();
+                        assertThat(line.has("PID")).as("a Logback context property").isFalse();
+                        assertThat(line.has("CONSOLE_LOG_PATTERN")).as("a Logback context property").isFalse();
                     });
+        } finally {
+            // Logback has no way to remove a context property: put back what was there (usually nothing)
+            logback.putProperty("PID", pid);
+            logback.putProperty("CONSOLE_LOG_PATTERN", pattern);
         }
     }
 

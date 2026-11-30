@@ -2,8 +2,8 @@ package dev.surge.common.logging;
 
 import ch.qos.logback.classic.Logger;
 import ch.qos.logback.classic.LoggerContext;
-import ch.qos.logback.classic.spi.ILoggingEvent;
 import ch.qos.logback.core.util.Duration;
+import java.util.List;
 import net.logstash.logback.appender.LogstashTcpSocketAppender;
 import net.logstash.logback.encoder.LogstashEncoder;
 import org.slf4j.ILoggerFactory;
@@ -17,8 +17,11 @@ import org.springframework.core.env.Environment;
  * Active only when {@code surge.logging.logstash.destination} (env {@code SURGE_LOGSTASH_DESTINATION}, for example
  * {@code logstash:5000}) is set and not blank; without it nothing is attached and nothing changes.
  *
- * <p>Each line carries {@code @timestamp}, {@code level}, {@code logger_name}, {@code message}, every MDC key
- * ({@code traceId}, {@code spanId}, {@code requestId}) and {@code service} = {@code spring.application.name}.
+ * <p>Each line carries the encoder's standard fields ({@code @timestamp}, {@code level}, {@code logger_name},
+ * {@code thread_name}, {@code message}, {@code stack_trace} for an exception ...), {@code service} =
+ * {@code spring.application.name}, and of the MDC only {@code traceId}, {@code spanId} and {@code requestId}
+ * ({@link #SHIPPED_MDC_KEYS}). Nothing else: no other MDC key a library may set, and none of the Logback context
+ * properties ({@code PID}, {@code CONSOLE_LOG_PATTERN} ...).
  *
  * <p>Logging must never wait for Logstash. {@link LogstashTcpSocketAppender} hands events to a ring buffer (8192) that
  * a background thread drains into the socket, and an event arriving at a full buffer is dropped instead of blocking the
@@ -34,6 +37,8 @@ public class LogstashShipping implements DisposableBean {
     static final String DESTINATION_ENV = "SURGE_LOGSTASH_DESTINATION";
 
     private static final int RING_BUFFER_SIZE = 8192;
+    /** The only MDC keys a line carries: any other key a library puts in the MDC stays out of the logs. */
+    static final List<String> SHIPPED_MDC_KEYS = List.of("traceId", "spanId", "requestId");
 
     private LogstashTcpSocketAppender appender;
 
@@ -62,6 +67,9 @@ public class LogstashShipping implements DisposableBean {
         LogstashEncoder encoder = new LogstashEncoder();
         encoder.setContext(context);
         encoder.setCustomFields("{\"service\":" + quote(service) + "}");
+        // No Logback context properties (Boot puts PID, CONSOLE_LOG_PATTERN, LOG_FILE ... there) and only the listed MDC keys.
+        encoder.setIncludeContext(false);
+        SHIPPED_MDC_KEYS.forEach(encoder::addIncludeMdcKeyName);
         encoder.start();
 
         LogstashTcpSocketAppender appender = new LogstashTcpSocketAppender();
