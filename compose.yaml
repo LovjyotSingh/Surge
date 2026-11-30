@@ -130,7 +130,7 @@ services:
   redis:
     <<: *hardened
     cpu_shares: *cpu-request-path
-    image: redis:7.4.12-alpine@sha256:7f7d30b7fdd09467bac58198a1f166dd69789d348d4fe859cccb20e0cf287fbe
+    image: redis:8.12.0-alpine@sha256:5af80107c1eeecb484a2269b80a26d12bfa6521787da4663bd9f19f60a163483
     profiles: [core]
     user: "999:1000"
     command: ["redis-server", "--aclfile", "/run/secrets/redis-users.acl"]
@@ -156,7 +156,7 @@ services:
   redis-edge:
     <<: *hardened
     cpu_shares: *cpu-request-path
-    image: redis:7.4.12-alpine@sha256:7f7d30b7fdd09467bac58198a1f166dd69789d348d4fe859cccb20e0cf287fbe
+    image: redis:8.12.0-alpine@sha256:5af80107c1eeecb484a2269b80a26d12bfa6521787da4663bd9f19f60a163483
     profiles: [platform]
     user: "999:1000"
     command: ["redis-server", "--aclfile", "/run/secrets/redis-edge-users.acl"]
