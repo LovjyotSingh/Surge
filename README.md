@@ -5,13 +5,16 @@
 Surge is a flash-sale ticket booking platform. When a big sale opens, thousands of people try to book a few hundred seats in the same second. Surge has to sell every seat exactly once and stay responsive.
 
 - **Phase 1** built the booking core: one Spring Boot service on Java 25 that keeps the rush in Redis (atomic seat holds written in Lua), writes orders to MySQL with optimistic locking, and pushes live seat updates to the browser.
-- **Phase 2** (this code) turns it into a Spring Cloud microservices platform: sign-up and login with JWTs through an API gateway, typo-tolerant event search in Elasticsearch, a separate payment service behind a circuit breaker, Kafka order events, and a RabbitMQ ticket queue that emails a PDF ticket (with a signed QR code) stored in S3. Every service verifies a gateway-signed identity token, every store and broker has its own credentials, and the whole stack runs hardened in Docker Compose.
+- **Phase 2** turns it into a Spring Cloud microservices platform: sign-up and login with JWTs through an API gateway, typo-tolerant event search in Elasticsearch, a separate payment service behind a circuit breaker, Kafka order events, and a RabbitMQ ticket queue that emails a PDF ticket (with a signed QR code) stored in S3. Every service verifies a gateway-signed identity token, every store and broker has its own credentials, and the whole stack runs hardened in Docker Compose.
+- **Phase 3** (this code) makes it observable, as an optional overlay: Prometheus metrics, three Grafana dashboards, JSON logs in Kibana, distributed traces in Zipkin and five alert rules that email you. See [Observability](#observability).
 
 A load tester fires 10,000 concurrent buyers at it, through nginx and the gateway like real browsers, to check that no seat is sold twice (the database's unique constraint is what guarantees it; the test shows the guarantee holds under a real sale's contention).
 
 **New here?** Read [LEARN.md](LEARN.md). It walks through every part of the code, explains why each piece exists, and ends each topic with interview questions and answers. [SECURITY.md](SECURITY.md) describes the security design and how to report a vulnerability.
 
 ## Result
+
+### Phase 2: the 10,000-buyer load test
 
 10,000 simulated buyers racing for the 500 seats of event 1, sent through nginx and the gateway with a JWT each, like real browser traffic. The final run, on 2026-11-22 against a freshly installed stack, passed every check:
 
@@ -33,6 +36,20 @@ A load tester fires 10,000 concurrent buyers at it, through nginx and the gatewa
 This ran on one Windows 11 machine with 24 logical CPUs and 24 GB of RAM, using Docker Desktop on WSL2, with the load generator and the stack's 17 long-running containers all on it (after the run the gateway used 1.27 GiB of its 2 GiB limit, booking 1.24 GiB of 2 GiB and nginx 56 MiB). The run was done on an otherwise idle machine; the same test failed once while two Maven builds ran at the same time (see [LEARN.md section 9](LEARN.md#9-the-numbers-and-how-to-explain-them)). It is a correctness test under heavy contention, not a production benchmark: the CPU was saturated, so the latencies are mostly queueing. Getting the first run through the gateway to pass took several fixes, each found after the one before (a verdict that said PASS for nothing sold, full accept queues, a hidden 25-call bulkhead, memory limits and Redis reply threads); [LEARN.md section 9](LEARN.md#9-the-numbers-and-how-to-explain-them) tells that debugging story and explains what each check proves.
 
 The test suite also runs a smaller version on every CI build: [ConcurrentBookingTest](booking-service/src/test/java/dev/surge/booking/order/ConcurrentBookingTest.java) starts 2,000 buyers on virtual threads against 100 seats and checks that exactly 100 are sold.
+
+### Phase 3: what the observability overlay showed
+
+The same machine, on 2026-11-30, with the observability overlay on. These are the three checks the phase had to pass, plus the load test again with everything switched on.
+
+| Check | Result |
+|---|---|
+| **The load test is visible live in Grafana** | 10,000 buyers, 500 seats, traced at 1.0: **500 sold, 0 oversold, 0 seat mismatches, 0 errors**, 96,036 requests in 65 s. Hold latency p50 / p95 / p99: 4.8 / 16.4 / 26.3 s. Checkout: 7.2 / 20.5 / 25.5 s. Sale overview, read through Grafana every 10 s during the run: holds per second rose from 0 to 26.3, orders per second to 25.6, and `seats_oversold` stayed 0. |
+| **The same run at tracing 0.1** | Also a pass with 0 errors, in 46.6 s, checkout p95 14.2 s. Use 0.1 for load runs ([Observability](#tracing-and-load-runs)). |
+| **A request followed end to end** | The request id from nginx's log found the request's log lines in Kibana. Their trace ID opened one trace in Zipkin: gateway, booking, payment (a failed attempt and its retry), the outbox relay, the Kafka send and both consumers, the RabbitMQ send and the ticket consumer, and the follow-up calls to booking, catalog and auth. That trace had 61 spans; after Spring Security's and the scheduler's spans were filtered out, a checkout trace has 26. |
+| **Chaos fires an alert** | With payment errors at 100%, the circuit breaker opened after 5 failing checkouts. `PaymentCircuitOpen` fired and its email reached Mailpit 10 s after the alert started firing. After payment recovered and the next checkouts went through, the `RESOLVED` email followed. |
+| **The overlay is optional** | The smoke test passed 10 of 10 with the overlay and 10 of 10 on a fresh stack without it. |
+
+The load-test numbers were measured before the last review fixes (the trace filtering and the meter rename below). After those fixes the stack was started twice, the smoke test passed 10 of 10 and the traces and metrics were checked again, but the 10,000-buyer run was not repeated. Both load runs are single runs on one machine: read them as "the overlay did not break the sale", not as a benchmark. The phase 2 table above is without the overlay and is the baseline. [LEARN.md section 9](LEARN.md#phase-3-the-observability-checks-and-the-numbers) tells how each check was made.
 
 ## Architecture (phase 2)
 
@@ -86,6 +103,8 @@ How a booking avoids overselling, in three layers (unchanged from phase 1):
 
 The price is locked when the hold is made, and checkout charges exactly that quote. Checkout uses idempotency keys, takes payment outside the database transaction (and refunds and releases the hold if the seat is lost), and writes outgoing messages to a transactional outbox in the same transaction as the order. The shared [outbox](outbox/) module relays them to Kafka and RabbitMQ (at least once); every consumer ignores duplicates by message id.
 
+The observability overlay (phase 3) is optional and sits beside this platform; it changes none of the above. See [Observability](#observability).
+
 ## Tech stack
 
 | Area | Used for |
@@ -106,18 +125,21 @@ The price is locked when the hold is made, and checkout charges exactly that quo
 | nginx 1.30 | The only published port: static files, `/api` to the gateway, security headers, edge limits |
 | Docker + Compose | One parameterised service image, hardened containers, internal networks |
 | JUnit 5 + Testcontainers, Vitest | Integration tests against real MySQL, Redis, Kafka, RabbitMQ, Elasticsearch, S3Mock and Mailpit |
+| Micrometer, Prometheus, Grafana, Alertmanager | Metrics, three provisioned dashboards, five alert rules, alert emails (observability overlay) |
+| Logstash, Elasticsearch, Kibana | Structured JSON logs from every service, searchable by trace ID and request ID (observability overlay) |
+| Micrometer Tracing (OpenTelemetry), Zipkin | Distributed traces across HTTP, the outbox, Kafka and RabbitMQ (observability overlay) |
 | GitHub Actions | CI (tests, image builds with Trivy, Compose checks), CodeQL, OSV and npm audit, Dependabot |
 
 ## Quick start
 
-You need **Docker Desktop** (on Windows, with the WSL2 backend; give it at least 8 GB of memory, 12 GB for the load test), **Git Bash** (on Windows) with `openssl`, and **JDK 25** (the secret script runs `./mvnw` to generate keys).
+You need **Docker Desktop** (on Windows, with the WSL2 backend; give it at least 8 GB of memory, 12 GB for the load test or the observability overlay), **Git Bash** (on Windows) with `openssl`, and **JDK 25** (the secret script runs `./mvnw` to generate keys).
 
 ```bash
 docker/gen-secrets.sh    # once: user names and settings go to .env (mode 600); every password and key to its own file in docker/secrets/
 docker compose -f compose.yaml -f compose.dev.yaml --profile core --profile platform up -d --build
 ```
 
-- `docker/gen-secrets.sh` writes a random value for every credential (MySQL users, Redis ACL users, RabbitMQ and Kafka users, Elasticsearch, Eureka, config server, the admin password, the ticket QR key), plus the JWT signing key and the internal identity keys. User names and settings go to `.env` (mode 600); every password and key goes to its own file in `docker/secrets/` (mode 700, one file each). Nothing has a default: Compose refuses to start until the script has run. Compose mounts each file read-only into only the containers that use it, at `/run/secrets/env/<VARIABLE>`, and the services read it there ([SecretFiles](common/src/main/java/dev/surge/common/security/SecretFiles.java)), so no password is an environment variable and `docker inspect` shows none. The script never overwrites what exists: without `--force` it writes only what is missing, and `--force` replaces every generated value but keeps the provider secrets (`mail_password`, `s3_access_key`, `s3_secret_key`) and every `.env` line it does not own (read the notes at the top of the script first). `docker/set-secret.sh <name>` writes one secret file from standard input, for your provider's secrets, so a value never appears in `ps` or your shell history. How a production server stores and rotates secrets is in [docs/DEPLOY.md](docs/DEPLOY.md).
+- `docker/gen-secrets.sh` writes a random value for every credential (MySQL users, Redis ACL users, RabbitMQ and Kafka users, Elasticsearch, Eureka, config server, the admin password, the ticket QR key, the metrics scrape password and the Logstash, Kibana and Grafana passwords of the observability overlay), plus the JWT signing key and the internal identity keys. User names and settings go to `.env` (mode 600); every password and key goes to its own file in `docker/secrets/` (mode 700, one file each). Nothing has a default: Compose refuses to start until the script has run. Compose mounts each file read-only into only the containers that use it, at `/run/secrets/env/<VARIABLE>`, and the services read it there ([SecretFiles](common/src/main/java/dev/surge/common/security/SecretFiles.java)), so no password is an environment variable and `docker inspect` shows none. The script never overwrites what exists: without `--force` it writes only what is missing, and `--force` replaces every generated value but keeps the provider secrets (`mail_password`, `s3_access_key`, `s3_secret_key`) and every `.env` line it does not own (read the notes at the top of the script first). `docker/set-secret.sh <name>` writes one secret file from standard input, for your provider's secrets, so a value never appears in `ps` or your shell history. How a production server stores and rotates secrets is in [docs/DEPLOY.md](docs/DEPLOY.md).
 - `compose.yaml` is the platform: the `core` profile is MySQL, Redis and booking-service; `platform` is everything else (Kafka, RabbitMQ, Elasticsearch, the other services, the gateway and nginx). Every Spring service runs with `SURGE_ENV=prod`, so it refuses to start with a development key or a missing credential (the one exception: auth under the load-test overlay, see below).
 - `compose.dev.yaml` adds **Mailpit** (catches every email) and **S3Mock** (fake S3), and debug ports bound to `127.0.0.1`. Never use it on a server. Without it, set the `MAIL_*` and `S3_*` settings in `.env` and the secrets with `docker/set-secret.sh`.
 
@@ -162,6 +184,60 @@ docker compose -f compose.yaml -f compose.dev.yaml --profile core --profile plat
 ```
 
 It resets event 1, runs, prints the report, shows it on the **Ops** page and writes it to `reports/`. It exits with code 1 unless every check passes: something sold, 0 oversold, every seat marked SOLD having an order line and every order line sitting on a SOLD seat (checked seat by seat, `seatMismatches` is 0), as many successful checkouts as seats sold in the run, and errors under 1% of buyers. A buyer that gets `503 service-busy` (the gateway's bulkhead is full) or `503 auth-unavailable` waits for `Retry-After` and resends the same step; the report counts these as `busyRetries`. A checkout that times out, or gets `502`, `504`, another `503` or `409 request-in-progress`, is resent unchanged with the same `Idempotency-Key` (at most 3 times, within the run's deadline), so booking replays the order if the first try went through; the report counts these as `checkoutRetries`. On native Linux, run `export UID` first so the container can write `reports/`. The run leaves event 1 sold out; reset it from the Ops page.
+
+## Observability
+
+Phase 3 adds an optional overlay, [compose.observability.yaml](compose.observability.yaml), that lets you see the sale while it runs:
+
+- **Metrics.** Prometheus scrapes the six Spring services (gateway, auth, booking, catalog, payment, notification) every 5 seconds. Besides the JVM, HTTP, database pool, Resilience4j and Kafka meters, booking counts the sale itself: `holds_placed_total`, `holds_conflict_total{reason}`, `orders_confirmed_total`, `checkout_latency{outcome}` and `seats_oversold` (a gauge that must stay 0).
+- **Dashboards.** Grafana has three, provisioned from JSON in the repository: Sale overview, Service health and Resilience.
+- **Logs.** Every service sends its log lines as JSON to Logstash, which writes them to Elasticsearch (`logs-surge-*`, kept 7 days). Kibana has a data view and three saved searches: by trace ID, by request ID, and errors by service.
+- **Traces.** Spans go to Zipkin through the OpenTelemetry bridge. One trace follows a request from the gateway through booking and payment, across the outbox relay, Kafka and RabbitMQ, to the consumers.
+- **Alerts.** Five Prometheus rules (checkout p95 above 1 s for a minute, payment circuit open, more than 5% of a service's requests answered 5xx for 2 minutes, outbox backlog above 500 for a minute, any oversold seat) go to Alertmanager, which emails them to Mailpit. Phase 4's `ai-service` is planned to take that over.
+
+The overlay is for development and demos, like `compose.dev.yaml`, and is always used on top of it (Alertmanager reaches Mailpit through the dev overlay's network). It is never part of `compose.prod.yaml`. Without it nothing above exists and the services send nothing anywhere.
+
+### Start it
+
+```bash
+docker/gen-secrets.sh
+docker compose -f compose.yaml -f compose.dev.yaml -f compose.observability.yaml --profile core --profile platform --profile observability up -d --build --wait
+```
+
+**Upgrading from an earlier checkout:** run `docker/gen-secrets.sh` again first. It writes only what is missing, which is now `metrics_password` (the password Prometheus scrapes with) and five passwords for the overlay (`logstash_writer_password`, `kibana_system_password`, `kibana_reader_password`, `grafana_admin_password`, `grafana_reader_password`). The services read `metrics_password` too, so recreate them with the `up` above. If you ran `up` before the script, Docker made an empty directory in `docker/secrets/` for each missing file: the script removes an empty one and writes the file, and stops, writing nothing, if a directory has something in it.
+
+Everything listens on `127.0.0.1` only:
+
+| URL | What | Sign-in |
+|---|---|---|
+| http://127.0.0.1:3000 | Grafana: the three dashboards | `admin`, password in `docker/secrets/grafana_admin_password` |
+| http://127.0.0.1:9091 | Prometheus: metrics, targets, alert rules (9090 is S3Mock's) | none |
+| http://127.0.0.1:9411 | Zipkin: traces | none |
+| http://127.0.0.1:5601 | Kibana: logs | `kibana_reader`, password in `docker/secrets/kibana_reader_password` |
+| http://127.0.0.1:9093 | Alertmanager: firing alerts | none |
+| http://127.0.0.1:8025 | Mailpit: the alert emails (from `alerts@surge.local` to `ops@surge.local`) | none |
+
+**Memory.** With the overlay the stack peaked at about 10.2 GiB while the 10,000-buyer test ran, in a Docker Desktop VM of 11.5 GiB. Give Docker at least 12 GB, and run nothing else heavy next to it.
+
+### Tracing and load runs
+
+The overlay traces every request (`SURGE_TRACING_SAMPLING`, default 1.0). That is right for a demo and wrong for the 10,000-buyer test: at 1.0 about two thirds of the spans were probably dropped by the services' export queues, Zipkin (in memory, newest 150,000 spans) was at 85% of its memory limit, and the traces of the run were gone within seconds. For load runs use 0.1, and set it **in the same shell for both `up` and `run`** (or put `SURGE_TRACING_SAMPLING=0.1` in `.env`). If the value differs, Compose recreates the services the run depends on, and a 10,000-buyer burst on a gateway that started seconds earlier failed with 948 errors in one run. Let the stack settle for a minute after `up`.
+
+```bash
+export SURGE_TRACING_SAMPLING=0.1
+files="-f compose.yaml -f compose.dev.yaml -f compose.loadtest.yaml -f compose.observability.yaml"
+docker compose $files --profile core --profile platform --profile observability up -d --build --wait
+docker compose $files --profile core --profile platform --profile observability --profile loadtest run --rm loadtest --users 10000 --event 1
+```
+
+Never put `--profile smoke` or `--profile loadtest` in an `up`: those are tools you `run` once, and `up` would start them as services (the smoke test resets event 1). Stop the overlay with the same files and profiles and `down` (add `-v` to delete the data).
+
+### Follow one request
+
+- **Zipkin finds any traced request.** Take the request id from nginx's JSON access log (`docker compose ... logs web`, the `request_id` field) or the `requestId` of an error body, and search Zipkin for the tag `request.id`. The spans of one trace carry its trace ID.
+- **Kibana finds the requests that logged.** A clean checkout writes no log line, so it has nothing in Kibana. A request that logged anything (a payment retry, a refused call, an admin action) is found with the saved search "By request ID", and its `traceId` opens the same trace in Zipkin. "By trace ID" shows every line of that trace, from every service.
+
+[LEARN.md](LEARN.md#532-prometheus-and-micrometer) explains each piece, what to look at and the interview questions.
 
 ## API
 
@@ -214,14 +290,14 @@ Every error, from any service or the gateway, uses the Problem Details JSON form
 
 Running Surge on a public server needs TLS and production settings that the local stack does not have. `compose.prod.yaml` is the production overlay: nginx serves TLS 1.2 and 1.3 on 443 with HSTS ([web/nginx-tls.conf](web/nginx-tls.conf)) and port 80 only redirects; mail goes through your SMTP provider with AUTH and required STARTTLS, and tickets to a real private S3 bucket; and every Spring service runs with `SURGE_PUBLIC_DEPLOYMENT=true`, so it refuses to start on a development setting (a blank or too-wide trusted-proxy list, mail without AUTH or STARTTLS, development S3 keys or a plain-HTTP S3 endpoint, a non-`https://` `PUBLIC_BASE_URL`, the `@surge.local` admin email, load-test subjects). [docs/DEPLOY.md](docs/DEPLOY.md) is the step-by-step runbook (server, firewall, certificates, secrets, backups, rotation and post-deploy checks). `compose.tls-local.yaml` tries the same TLS edge on your machine with a self-signed certificate (`docker/gen-selfsigned-cert.sh`). Never deploy with `compose.dev.yaml`, `compose.loadtest.yaml` or `compose.tls-local.yaml`.
 
-## Phase 2 limits, stated plainly
+## Limits, stated plainly
 
 - **One instance of everything.** One gateway, one of each service, one MySQL server (a database per service), one Kafka broker (replication factor 1), one RabbitMQ node, one Elasticsearch node. payment-service keeps payments in memory and auth keeps its login throttle in memory, so both must stay single-instance until that state moves to Redis.
 - **Fake payments.** payment-service is a stand-in provider with chaos settings, not a real payment gateway.
 - **Local numbers.** The load test shows correctness under contention on one laptop, not production capacity. At sale start the CPU was saturated and p95 latencies were 12 to 13 seconds.
 - **Retries cost rate-limit tokens.** The gateway's rate limiters run before its circuit breaker, so a client that retries `503 service-busy` too often gets `429`. A checkout that takes longer than the gateway's 10-second breaker timeout can get `503` although booking completes it; retrying with the same `Idempotency-Key` returns the order. The timeouts nest inside each other (nginx 35 s, gateway 30 s, breaker 10 s, booking's Redis 2 s and database connection 3 s) so a stuck dependency becomes a fast, retryable `503`.
 - **At-least-once email.** If the notification transaction fails to commit after the email was sent, the retry sends it again (same PDF, same link).
-- **No observability stack yet.** Health is open; `/actuator/prometheus` is refused to every caller until phase 3 adds a scrape identity. Request ids are propagated but not yet printed in every log line.
+- **Observability is an overlay for development and demos.** The platform runs without it. Its Prometheus, Alertmanager and Zipkin have no sign-in (they are published on `127.0.0.1` only), Zipkin keeps the newest 150,000 spans in memory, logs are kept 7 days, and `compose.prod.yaml` never includes it. See [Observability](#observability) and [SECURITY.md](SECURITY.md).
 - **No cancellations, and a hold is lost on page refresh** (the page keeps it in memory only), as in phase 1.
 - **TLS** comes only with the production overlay ([docs/DEPLOY.md](docs/DEPLOY.md)); the local stack is plain HTTP on `127.0.0.1`, and traffic between containers is not encrypted.
 
@@ -232,6 +308,8 @@ Docker must be running: the integration tests start real MySQL, Redis, Kafka, Ra
 ```bash
 ./mvnw -B verify                                       # backend: all 12 modules
 cd web && npm ci && npx vitest run && npm run build    # web: Vitest tests, then a production build
+node --test scripts/check-dashboards.test.mjs          # the dashboard checker's own tests (from the repository root)
+node scripts/check-dashboards.mjs                      # the Grafana dashboards: valid JSON, known data sources and metric names
 ```
 
 On Windows PowerShell use `.\mvnw.cmd -B verify`. You need JDK 25 and Node 24 for these. Test counts per module and the tests worth reading first are in [LEARN.md section 5.14](LEARN.md#514-testing-and-ci). CI runs the same commands on every push and pull request to `main` ([ci.yml](.github/workflows/ci.yml)), then builds every image and scans it with Trivy.
@@ -252,19 +330,20 @@ On Windows PowerShell use `.\mvnw.cmd -B verify`. You need JDK 25 and Node 24 fo
 | [tools/loadtest/](tools/loadtest/), [tools/smoke/](tools/smoke/) | The 10,000-buyer load tester and the end-to-end smoke test (plain Java) |
 | [web/](web/) | React app and the nginx config that serves it |
 | [docker/](docker/) | The service Dockerfile, `gen-secrets.sh` and `set-secret.sh` (the secret files), `gen-selfsigned-cert.sh`, and the MySQL, Redis, RabbitMQ, Kafka and Elasticsearch set-up |
-| [compose.yaml](compose.yaml), [compose.dev.yaml](compose.dev.yaml), [compose.loadtest.yaml](compose.loadtest.yaml), [compose.prod.yaml](compose.prod.yaml), [compose.tls-local.yaml](compose.tls-local.yaml) | The platform, the local development overlay, the load-test overlay, the production overlay, the local TLS try-out |
+| [docker/observability/](docker/observability/) | Phase 3's configuration: Prometheus (scrape and alert rules, with their unit tests), Alertmanager, the three Grafana dashboards, Logstash, the Elasticsearch log index set-up and the Kibana data view and saved searches |
+| [scripts/](scripts/) | `check-dashboards.mjs`: CI's check of the Grafana dashboards |
+| [compose.yaml](compose.yaml), [compose.dev.yaml](compose.dev.yaml), [compose.observability.yaml](compose.observability.yaml), [compose.loadtest.yaml](compose.loadtest.yaml), [compose.prod.yaml](compose.prod.yaml), [compose.tls-local.yaml](compose.tls-local.yaml) | The platform, the local development overlay, the observability overlay, the load-test overlay, the production overlay, the local TLS try-out |
 | [docs/DEPLOY.md](docs/DEPLOY.md) | Runbook for one internet-facing VM |
 | [docs/DESIGN.md](docs/DESIGN.md) | The design for all phases: what is built and what is planned |
 | [LEARN.md](LEARN.md), [SECURITY.md](SECURITY.md) | The learning guide; the security design and reporting |
 
 ## Roadmap: planned, not built yet
 
-Phases 1 and 2 are built. The phases below are designed in [docs/DESIGN.md](docs/DESIGN.md) but **not built yet**.
+Phases 1, 2 and 3 are built. The phases below are designed in [docs/DESIGN.md](docs/DESIGN.md) but **not built yet**.
 
 | Phase | Planned scope |
 |---|---|
-| 3. Observability | Prometheus, Alertmanager, Grafana dashboards, Logstash + Elasticsearch + Kibana logs, Zipkin traces |
 | 4. AI | AI customer assistant, AI on-call agent that diagnoses incidents, RAG over runbooks, an MCP server |
 | 5. Delivery | Kubernetes manifests for a local kind cluster, Jenkins pipeline, AWS EC2/S3 deployment guide, recorded demo |
 
-Phase 2 leaves the seams for phase 3: Actuator and Micrometer counters in every service (`payments_total`, `holds_expired_total`, `outbox_backlog`), request ids propagated through nginx and the gateway, and structured events on Kafka.
+Phase 3's alerts are emailed to Mailpit for now. Phase 4's `ai-service` is planned to receive them from Alertmanager instead and write the incident report.

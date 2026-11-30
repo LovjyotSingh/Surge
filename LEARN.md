@@ -1,6 +1,6 @@
 # Surge: the learning guide
 
-This guide explains Surge from top to bottom: phase 1 (the booking core) and phase 2 (the microservices platform around it). For every part it answers five questions: what is it, why does Surge need it, where is it in the code, how can I see it working, and what will an interviewer ask about it.
+This guide explains Surge from top to bottom: phase 1 (the booking core), phase 2 (the microservices platform around it) and phase 3 (observability). For every part it answers five questions: what is it, why does Surge need it, where is it in the code, how can I see it working, and what will an interviewer ask about it.
 
 It covers only what is **built**. Things that are planned for later phases are listed in [section 6](#6-coming-in-later-phases) and are always marked as planned.
 
@@ -51,6 +51,12 @@ Commands in this guide are written for **Git Bash** (or any bash shell) and use 
    - 5.29 [The shared outbox module](#529-the-shared-outbox-module)
    - 5.30 [The audit log (Files and Date-Time)](#530-the-audit-log-files-and-date-time)
    - 5.31 [Security](#531-security)
+   - Phase 3:
+   - 5.32 [Prometheus and Micrometer](#532-prometheus-and-micrometer)
+   - 5.33 [Grafana dashboards](#533-grafana-dashboards)
+   - 5.34 [Logs: Logstash and Kibana](#534-logs-logstash-and-kibana)
+   - 5.35 [Distributed tracing: Zipkin](#535-distributed-tracing-zipkin)
+   - 5.36 [Alerting: Prometheus rules, Alertmanager and Mailpit](#536-alerting-prometheus-rules-alertmanager-and-mailpit)
 6. [Coming in later phases](#6-coming-in-later-phases)
 7. [Design decisions and trade-offs](#7-design-decisions-and-trade-offs)
 8. [Design BookMyShow: interview script](#8-design-bookmyshow-interview-script)
@@ -373,6 +379,10 @@ The phase 2 modules, each under `<module>/src/main/java/dev/surge/<name>/`:
 | [notification-service/](notification-service/src/main/java/dev/surge/notification/) | `messaging/` (`TicketQueueConfig`, `TicketRequestedListener`, `TicketWorkflow`, `RetryConfig`, `DlqController`), `ticket/` (`TicketPdfRenderer`, `QrCodes`, `TicketQr`, `TicketStore`), `mail/TicketMailer`, `audit/`, `booking/`, `catalog/`, `user/` (signed HTTP clients), `api/TicketController` |
 | [discovery/](discovery/src/main/java/dev/surge/discovery/), [config-server/](config-server/src/main/java/dev/surge/config/) | Eureka server and Config Server, each with HTTP Basic |
 | [common/](common/src/main/java/dev/surge/common/) | `security/` (internal identity tokens, access rules, `CurrentIdentity`, `AdminAudit`, `SurgeEnv`, `StoreCredentials`), `web/` (`RequestIdFilter`, `Problems`), `messaging/` (message records), auto-configuration |
+| [booking/metrics/](booking-service/src/main/java/dev/surge/booking/metrics/) | `BookingMetrics`: the sale's meters (`holds_placed_total`, `holds_conflict_total`, `orders_confirmed_total`, `checkout_latency`, `seats_oversold`) |
+| [common/](common/src/main/java/dev/surge/common/) phase 3 | `security/MetricsScrapeUser` (the scrape identity), `metrics/HttpServerSloBuckets`, `logging/LogstashShipping`, `tracing/` (`ZipkinExportGate`, `TraceNoiseAutoConfiguration`) |
+| [outbox/](outbox/src/main/java/dev/surge/outbox/) phase 3 | `OutboxWriter` and `OutboxTraceContext`: the trace context stored in the row and continued by the relay |
+| [docker/observability/](docker/observability/), [compose.observability.yaml](compose.observability.yaml), [scripts/check-dashboards.mjs](scripts/check-dashboards.mjs) | Prometheus rules and tests, Alertmanager, the Grafana dashboards, Logstash, the Elasticsearch log set-up, Kibana's saved searches, the overlay and the dashboard checker |
 | [tools/loadtest/](tools/loadtest/src/main/java/dev/surge/loadtest/), [tools/smoke/](tools/smoke/src/main/java/dev/surge/smoke/) | The load tester (`LoadTestMain`, `Buyer`, `BookingApi`, ...) and the smoke test (`SmokeMain`, `checks/`) |
 | [web/src/](web/src/) | React app: pages, components, the SSE hook, the API client, `auth/` (session, sign-in) |
 | [compose.yaml](compose.yaml) and its overlays, [docker/](docker/), [web/Dockerfile](web/Dockerfile), [nginx.conf](web/nginx.conf) | How it all runs |
@@ -763,7 +773,7 @@ No. Since Java 16, `Stream.toList()` returns an unmodifiable list. Adding to it 
 | Global error handling | [ApiExceptionHandler](booking-service/src/main/java/dev/surge/booking/error/ApiExceptionHandler.java) (`@RestControllerAdvice`) |
 | Custom argument resolver | [CurrentUserArgumentResolver](booking-service/src/main/java/dev/surge/booking/web/CurrentUserArgumentResolver.java), registered in [WebConfig](booking-service/src/main/java/dev/surge/booking/web/WebConfig.java) |
 | Redis pub/sub listener | [RedisListenerConfig](booking-service/src/main/java/dev/surge/booking/config/RedisListenerConfig.java) |
-| Actuator and Micrometer metrics | counter `holds_expired_total` in `HoldExpirySweeper`; gauge `outbox_backlog` in `OutboxRelay`. Phase 2's security chain answers only `/actuator/health` and refuses every other actuator endpoint, `/actuator/prometheus` included, until phase 3 adds a scrape identity |
+| Actuator and Micrometer metrics | counter `holds_expired_total` in `HoldExpirySweeper`; gauge `outbox_backlog` in `OutboxRelay`. The security chain answers `/actuator/health` to anyone, `/actuator/prometheus` only to the scrape user (phase 3, [section 5.32](#532-prometheus-and-micrometer)), and refuses every other actuator endpoint |
 | Config from environment variables with defaults | `${MYSQL_URL:jdbc:mysql://localhost:3307/booking}`, `${REDIS_HOST:localhost}` in `application.yml` |
 | Jackson 3 | Spring Boot 4 uses Jackson 3 (package `tools.jackson`); Surge injects its `JsonMapper` |
 
@@ -773,7 +783,7 @@ No. Since Java 16, `Stream.toList()` returns an unmodifiable list. Adding to it 
 
 ```bash
 curl -s localhost:8081/actuator/health          # booking's debug port (dev overlay): {"status":"UP"}
-curl -s -o /dev/null -w "%{http_code}\n" localhost:8081/actuator/prometheus   # 401: refused until phase 3
+curl -s -o /dev/null -w "%{http_code}\n" localhost:8081/actuator/prometheus   # 401: only the scrape user may read it (section 5.32)
 ```
 
 **Interview questions.**
@@ -1066,24 +1076,25 @@ They protect different things. nginx's limits are cheap, per IP and coarse: they
 
 **Where it is in the code.**
 
-Test counts at the end of phase 2. This table is the one place the counts are kept; the rest of the repo refers here. The backend counts are the totals of the final `./mvnw -B verify` (build success, no failures); the web count is the final `npx vitest run`.
+Test counts at the end of phase 3. This table is the one place the counts are kept; the rest of the repo refers here. The backend counts are the totals of the final `./mvnw -B verify` (build success, no failures); the web count is the final `npx vitest run`, and the dashboard checker's tests are `node --test scripts/check-dashboards.test.mjs`.
 
 | Module | Tests | What kind |
 |---|---|---|
-| `common` | 135 | Unit: identity token signer and verifier (every rejection rule), key loading, the security auto-configuration, store credentials, request-id filter, Problem Details, message JSON |
-| `outbox` | 20 | Auto-configuration, destination parsing, Kafka and RabbitMQ senders |
+| `common` | 178 | Unit: identity token signer and verifier (every rejection rule), key loading, the security auto-configuration, store credentials, request-id filter, Problem Details, message JSON, the metrics scrape user, the latency buckets, log shipping, trace filtering and the Zipkin gate |
+| `outbox` | 28 | Auto-configuration, destination parsing, Kafka and RabbitMQ senders, trace context kept across the outbox |
 | `discovery` | 13 | Eureka starts; HTTP Basic required |
 | `config-server` | 13 | Serves `config-repo`; HTTP Basic required |
-| `booking-service` | 193 | Unit (pricing) and integration: MySQL, Redis, Kafka and RabbitMQ via Testcontainers, HTTP via MockMvc, payment-service as a `MockWebServer` |
+| `booking-service` | 216 | Unit (pricing) and integration: MySQL, Redis, Kafka and RabbitMQ via Testcontainers, HTTP via MockMvc, payment-service as a `MockWebServer` |
 | `auth-service` | 121 | Sign-up, login, JWKS, email codes (Mailpit container), login throttle, password policy, start-up guards, test tokens |
 | `catalog-service` | 68 | Elasticsearch search, CSV import, `catalog.v1` publishing, sales from `orders.v1` (MySQL, Kafka, Elasticsearch containers) |
 | `payment-service` | 34 | Charges, refunds, chaos settings, who may call |
 | `notification-service` | 105 | The ticket workflow (MySQL, RabbitMQ, Kafka, S3Mock, Mailpit containers), dead-letter queue, audit log, PDF and QR |
-| `gateway` | 116 | Routing, JWT rules, identity tokens, rate limits, bulkheads, denylist (Redis container, downstreams as `MockWebServer`s) |
+| `gateway` | 131 | Routing, JWT rules, identity tokens, rate limits, bulkheads, denylist (Redis container, downstreams as `MockWebServer`s) |
 | `tools/loadtest` | 87 | Unit, plus a small stub HTTP server ([StubServer](tools/loadtest/src/test/java/dev/surge/loadtest/StubServer.java)), including the wait for the gateway to route |
 | `tools/smoke` | 66 | Unit, plus a stub server for every check and for the wait for the gateway to route |
 | `web` | 162 | Vitest and Testing Library in jsdom |
-| **Total** | **1,133** | 971 backend (`./mvnw -B verify`, 12 modules) + 162 web (`npx vitest run`) |
+| `scripts` (dashboard checker) | 7 | `node --test`: the Grafana dashboard checker CI runs |
+| **Total** | **1,229** | 1,060 backend (`./mvnw -B verify`, 12 modules) + 162 web (`npx vitest run`) + 7 dashboard checker (`node --test`) |
 
 **One shared Spring context per service.** Every integration test class in a service carries that service's `@IntegrationTest` meta-annotation (for example booking's [IntegrationTest](booking-service/src/test/java/dev/surge/booking/support/IntegrationTest.java)), which bundles `@SpringBootTest`, the Testcontainers configuration ([booking's TestcontainersConfig](booking-service/src/test/java/dev/surge/booking/support/TestcontainersConfig.java)), type-level Mockito spies and test data helpers. Because every class uses exactly the same configuration, Spring's test-context cache builds the application context **once** and reuses it, with one set of containers for the whole run. `@ServiceConnection` points Spring at the containers automatically. Eureka and the config client are switched off in tests, and identity tokens are signed with committed test keys (`IdentityTokens` in common's test jar). Background jobs (the outbox relay, the sweeper) are slowed down so they never race the tests; tests trigger them themselves.
 
@@ -1979,27 +1990,253 @@ Check whether it is reachable, but do not weaken the gate by default. Surge's ng
 **Q10. What is still not done?**
 Traffic between containers is not encrypted (it stays on internal Docker networks); production TLS ends at nginx. The login throttle and payment store are in memory, so those services stay single-instance. There is no web application firewall or bot detection beyond rate limits, and per-IP limits are weak against large botnets. Every Spring service shares one Eureka credential. The accepted risks, each with the reason and the fix, are in [docs/security/accepted-risks.md](docs/security/accepted-risks.md); production secret handling is in [docs/DEPLOY.md](docs/DEPLOY.md).
 
+### 5.32 Prometheus and Micrometer
+
+**What it is.** Micrometer is the metrics API inside every Spring service: you create a counter, gauge or timer once, and a registry exposes it in whatever format a monitoring system reads. Prometheus is that system. It **pulls**: every 5 seconds it asks each service for `/actuator/prometheus`, a plain-text page of every meter, and stores each value as a time series with labels (`service`, `outcome`, `reason`). Queries (PromQL) and alert rules then run over the stored series.
+
+**Why Surge needs it.** "No seat is sold twice" and "checkout stays fast" are claims about a running system. Phases 1 and 2 proved them with a load test that ends. Metrics let you watch the same claims while a sale runs: how many holds per second, how many conflicts and why, how long checkout takes, and whether `seats_oversold` ever leaves 0.
+
+**Where it is in the code.**
+
+| What | Where |
+|---|---|
+| The sale's own meters | [BookingMetrics](booking-service/src/main/java/dev/surge/booking/metrics/BookingMetrics.java), tested against the real scrape page in [BookingMetricsTest](booking-service/src/test/java/dev/surge/booking/metrics/BookingMetricsTest.java) |
+| The scrape identity, for the servlet services and the gateway | [MetricsScrapeUser](common/src/main/java/dev/surge/common/security/MetricsScrapeUser.java), used by [InternalSecurityAutoConfiguration](common/src/main/java/dev/surge/common/security/InternalSecurityAutoConfiguration.java) and the gateway's [SecurityConfig](gateway/src/main/java/dev/surge/gateway/security/SecurityConfig.java) |
+| Latency buckets for every HTTP server | [HttpServerSloBuckets](common/src/main/java/dev/surge/common/metrics/HttpServerSloBuckets.java) |
+| What Prometheus scrapes, and the alert rules | [prometheus.yml](docker/observability/prometheus/prometheus.yml), [alerts.yml](docker/observability/prometheus/alerts.yml) |
+
+**The scrape identity.** `/actuator/prometheus` is neither open nor denied like the other actuator paths: it answers only to one HTTP Basic user, `prometheus` (`SURGE_METRICS_USER`), with the password from the `metrics_password` secret file. A correct login earns one authority, `metrics:scrape`, and the rule for that path requires it. No token can carry that authority: the converters that turn a user JWT or an internal identity token into authorities produce only `ROLE_<A-Z_>` names, and a lower-case name with a colon is rejected as a role. So a user token, an admin token or a service's signed identity token is refused on that path, and the scrape user can read nothing else (every other path stays denied to it). With no password configured, the endpoint is denied to everyone, and with `SURGE_ENV=prod` a password shorter than 24 characters refuses start-up. A missing or wrong login gets a `401` that challenges with `Basic realm="metrics"`. Prometheus reaches the services over the internal `app` network; through nginx, `/api/actuator/prometheus` is a `401` as well.
+
+**What is scraped, and what is not.** The six Spring services that use `common`: gateway, auth, booking, catalog, payment and notification. config-server and discovery are not scraped: they are infrastructure that serves health only, they do not use `common`, and no dashboard needs them.
+
+**The meters.**
+
+| Meter (as Prometheus shows it) | Where | What it counts |
+|---|---|---|
+| `holds_placed_total` | booking | Seat holds placed |
+| `holds_conflict_total{reason}` | booking | Holds refused, by `seat-taken`, `hold-exists`, `hold-limit`, `rate-limited` or `other` |
+| `orders_confirmed_total` | booking | Orders confirmed (a replay is not counted again) |
+| `checkout_latency_seconds{outcome}` (a histogram) | booking | Checkout duration by `confirmed`, `conflict` (seat taken, hold gone or not the buyer's, or the same `Idempotency-Key` still in progress), `payment_failed` (a decline, payment unavailable or in doubt) or `error` (anything else) |
+| `seats_oversold` | booking | A gauge: order lines minus distinct sold seats, which must be 0 |
+| `holds_expired_total` | booking | Holds that ran out (phase 2) |
+| `payments_total{result}` | payment | Payments by result (phase 2) |
+| `outbox_backlog` | booking, catalog | Outbox rows waiting to be published (phase 2) |
+| `http_server_requests_seconds_*` | all six | Every HTTP request, by status and route |
+| JVM, virtual-thread pinning, Hikari, Resilience4j, Kafka consumer | where they exist | Built in |
+
+**`seats_oversold` is a gauge.** A counter only goes up and answers "how many times did this happen". For the sale's worst failure you want "is it true right now", and a value that returns to 0 once the data is repaired, so it is a gauge, and a gauge has no `_total` suffix (the early design called it `seats_oversold_total`). booking refreshes it every 30 seconds with `COUNT(*) - COUNT(DISTINCT seat_id)` over `order_item`, never during a scrape, so a scrape cannot put a query on the orders table. If a refresh fails it keeps the last value and logs a warning.
+
+**The `holds_placed_total` naming trap.** The first name was `holds_created_total`. In the live run the Sale overview's "Holds per second" panel was empty, and Prometheus had no such series: it had `holds_total`. The Prometheus client library strips a `_created` suffix from a counter's name, because OpenMetrics reserves `<name>_created` for a counter's creation timestamp. The code and its unit test were right in Micrometer's terms and wrong in Prometheus's, and only a real scrape showed it. The meter is now `holds_placed_total`, and `BookingMetricsTest` asserts the names the scrape page actually exports. The lesson holds for any metric name: check what the exporter prints, not what you registered.
+
+**The latency buckets.** `http.server.requests` exports no buckets by default, which leaves a dashboard unable to estimate a p95. One Micrometer `MeterFilter` in `common` gives that one timer eight fixed buckets (50 ms, 100 ms, 250 ms, 500 ms, 1 s, 2 s, 5 s and 10 s, the last equal to the gateway's circuit-breaker timeout) in every service, servlet or reactive, and changes nothing else. It does not use `percentiles-histogram`, which would export about 70 buckets per series. `checkout_latency` keeps its own histogram.
+
+**Cardinality rules.** Every label value comes from a fixed set (`reason`, `outcome`), and an unknown value is counted as `other` or `error`. A label never holds a user, event, seat, idempotency key or request id: each new value would create a new series, and Prometheus's memory grows with the number of series. Per-request detail belongs in traces and logs.
+
+**How to see it.** Start the overlay ([README, Observability](README.md#observability)), open Prometheus at http://127.0.0.1:9091, **Status, Targets** (six targets up), then try `sum(rate(holds_placed_total[1m]))` or `histogram_quantile(0.95, sum by (le) (rate(checkout_latency_seconds_bucket[1m])))`. From the host, against booking's debug port in the dev overlay: `curl -u prometheus:"$(cat docker/secrets/metrics_password)" localhost:8081/actuator/prometheus`; without the credentials it is a `401`.
+
+**Interview questions.**
+
+**Q1. Why does Prometheus pull instead of the services pushing?**
+A failed scrape is itself a signal (`up == 0`), the monitoring system controls the rate, and a service needs to know nothing about where its metrics go. Pushing suits short-lived jobs that may be gone before a scrape. Surge's services are long-lived, so they are scraped.
+
+**Q2. How did you protect the metrics endpoint?**
+One dedicated HTTP Basic user whose only authority, `metrics:scrape`, cannot be produced by any token converter, so no user, admin or service token can read the page, and the scrape user can read nothing else. Without a configured password the endpoint is denied to all, and production refuses a short password. The scrape runs over the internal network only.
+
+**Q3. Why is `seats_oversold` a gauge, and why not computed on each scrape?**
+It is the current state of an invariant, so you alert on "greater than 0", and it should be able to return to 0. It is refreshed on a timer because computing it on a scrape would run a query on the orders table every 5 seconds, tying the monitoring's load to the sale's critical table.
+
+**Q4. A dashboard panel is empty but the code increments the counter. What do you check?**
+What the exporter really prints. Open the scrape page and look for the series. In Surge a counter named `holds_created_total` was exported as `holds_total` because OpenMetrics reserves the `_created` suffix. Then check that the label names and the time range in the query match.
+
+**Q5. What is cardinality and how do you keep it under control?**
+The number of distinct series. Each combination of label values is a series, so a label with unbounded values (a user id, a request id) can exhaust Prometheus. Surge allows only fixed-set labels, collapses unknown values into `other`, and leaves per-request detail to traces and logs.
+
+### 5.33 Grafana dashboards
+
+**What it is.** Grafana draws charts from data sources (here Prometheus for metrics, Zipkin for traces and Elasticsearch for logs). A dashboard is a JSON file describing panels and their queries.
+
+**Why Surge needs it.** During a sale you want the answer to "is it working" on one screen, and you want that screen to be the same on every machine and in every review. Surge's dashboards are code: provisioned from files, so they cannot drift and cannot be broken by a stray click.
+
+**Where it is in the code.**
+
+| What | Where |
+|---|---|
+| Sale overview: holds and orders per second, conflicts by reason, checkouts by outcome, checkout p50, p95 and p99, orders confirmed, `seats_oversold`, gateway 429 and 503 | [sale-overview.json](docker/observability/grafana/dashboards/sale-overview.json) |
+| Service health: request rate, 5xx share and p95 latency per service, JVM heap, threads, virtual-thread pinning, Hikari pool, Kafka consumer lag | [service-health.json](docker/observability/grafana/dashboards/service-health.json) |
+| Resilience: circuit breakers open and half-open, bulkhead permits left, outbox backlog | [resilience.json](docker/observability/grafana/dashboards/resilience.json) |
+| Data sources and the dashboard provider | [datasources.yml](docker/observability/grafana/provisioning/datasources/datasources.yml), [dashboards.yml](docker/observability/grafana/provisioning/dashboards/dashboards.yml) |
+| The check CI runs | [check-dashboards.mjs](scripts/check-dashboards.mjs) with its tests [check-dashboards.test.mjs](scripts/check-dashboards.test.mjs), and the list of known names [known-metrics.txt](docker/observability/grafana/known-metrics.txt) |
+
+**Read-only on purpose.** The dashboards and data sources are provisioned: the JSON files are mounted read-only into the container, the provider refuses edits from the UI and deletion, and Grafana reloads the files every 30 seconds. The repository is the only way to change a dashboard. Anonymous access is off: you sign in as `admin` with the password in `docker/secrets/grafana_admin_password`. Grafana reads logs through its own Elasticsearch user, `grafana_reader`, which can search `logs-surge-*` and nothing else.
+
+**The dashboard checker.** A dashboard that queries a metric that does not exist is silently empty, which is how the `holds_placed_total` trap showed up. CI's `web` job runs `node scripts/check-dashboards.mjs`, which fails on invalid JSON, on a panel using a data source that is not provisioned, and on any metric name in a PromQL query that is not listed in `known-metrics.txt`. Seven node tests check the checker itself, for example that a label name is not mistaken for a metric. A name goes into the list only after it was seen on a real scrape, so a typo or a rename fails CI, and a name that was never real cannot get in.
+
+**How to see it.** Open http://127.0.0.1:3000, sign in, **Dashboards**. Start the load test and watch **Surge - Sale overview**: holds per second jump when the burst starts, orders per second follow, and Seats oversold stays 0. Some panels are legitimately empty at times: "Gateway 429 and 503" until one has happened, and the gateway's breaker and bulkhead series until the gateway has routed its first request.
+
+**Interview questions.**
+
+**Q1. Why provision dashboards from files instead of building them in the UI?**
+Files are reviewed, versioned and reproducible: the same dashboard appears on every machine and after every `down -v`. A UI edit lives only in Grafana's database and either disappears or diverges. Surge also makes them read-only, so the repository stays the source of truth.
+
+**Q2. How do you stop a dashboard from quietly querying a metric that does not exist?**
+A CI check parses every PromQL expression, extracts the metric names and fails on any that is not in the list of names seen on a real scrape. It also checks that each panel uses a provisioned data source. It cannot know that the metric has data, which is why the live check comes first.
+
+**Q3. Why show p50, p95 and p99 and not the average?**
+An average hides the tail: a sale where most buyers are fast and a few wait 20 seconds has a good average and angry users. Percentiles from a histogram show how bad the slow end is. The limit: a percentile interpolated from fixed buckets is only as precise as the buckets are.
+
+**Q4. The load tester reports a 20 s checkout p95 but the checkout panel says about 1 s. Which is right?**
+Both. The panel measures time inside booking-service. The load tester also counts the time spent waiting in front of it (nginx, the gateway's bulkhead) while 10,000 buyers compete for one machine's CPU. Server-side latency does not show queueing before the server, so read the HTTP latency per service and the client-side numbers together.
+
+### 5.34 Logs: Logstash and Kibana
+
+**What it is.** Each service writes its log lines as JSON to Logstash over TCP. Logstash writes them to Elasticsearch as one index per day, `logs-surge-YYYY.MM.dd`, and Kibana searches them. It is the same Elasticsearch node that serves catalog search, with its own roles and users.
+
+**Why Surge needs it.** `docker compose logs` gives one stream per container. A single checkout touches the gateway, booking and payment, and its ticket then touches notification, booking, catalog and auth. Searching all of them by one id is possible only if the lines are structured and in one place.
+
+**Where it is in the code.**
+
+| What | Where |
+|---|---|
+| The appender that ships lines | [LogstashShipping](common/src/main/java/dev/surge/common/logging/LogstashShipping.java), tested in [LogstashShippingTest](common/src/test/java/dev/surge/common/logging/LogstashShippingTest.java) |
+| The pipeline | [surge.conf](docker/observability/logstash/pipeline/surge.conf) |
+| The index template, 7-day retention and the least-privilege users | [elasticsearch/init.sh](docker/observability/elasticsearch/init.sh) |
+| Kibana's data view and saved searches | [saved-objects.ndjson](docker/observability/kibana/saved-objects.ndjson), imported by [kibana/init.sh](docker/observability/kibana/init.sh) |
+
+**Logging must never slow a request.** The appender is attached only when `SURGE_LOGSTASH_DESTINATION` is set (`logstash:5000` in the overlay). It hands each event to an 8,192-slot ring buffer that a background thread drains into the socket. If the buffer is full, the event is dropped at once instead of making the caller wait, and if Logstash is down the cost is one reconnect attempt per second on that background thread. A malformed destination, for example `logstash:abc`, logs one warning and ships nothing: it never stops the service from starting. The console log is left exactly as it was.
+
+**What is shipped.** The encoder's standard fields (`@timestamp`, `level`, `logger_name`, `thread_name`, `message`, `stack_trace`), `service`, and of the logging context only three keys: `traceId`, `spanId` and `requestId`. Nothing else, so a library that puts something in the MDC later cannot leak it into the index. A line logged inside an **unsampled** request still carries its `traceId`: sampling decides what goes to Zipkin, but every request has an id. Only the six services that use `common` ship; discovery and config-server do not. A search of every shipped document and of the container logs for the secret values found none, only the RabbitMQ user names in Spring AMQP's connection line.
+
+**Append-only.** Logstash's user, `logstash_writer`, has the Elasticsearch privileges `create_doc` and `create_index` on `logs-surge-*` and nothing else, and the output uses `action => "create"`. It can add a log line and create the day's index. It cannot overwrite, update or delete a line, so a compromised Logstash or a bug cannot rewrite history. Retention is an index lifecycle policy that deletes an index after 7 days, so logs cannot fill the disk that catalog's index is on.
+
+**Kibana.** You sign in as `kibana_reader`, which has the built-in `kibana_admin` role for the Kibana application and a `logs_reader` role (search on `logs-surge-*`) in Elasticsearch. `kibana-init` creates the data view `logs-surge-*` ("Surge logs") and three saved searches: **By trace ID**, **By request ID** and **Errors by service**. It stays running with a health check and is healthy once those exist, so `up --wait` also guarantees them.
+
+**How to see it.** Make a request that logs something: a checkout while payment chaos is on, or an admin action. Open http://127.0.0.1:5601, **Discover**, open the saved search **By request ID** and put the request id in the query. A terms aggregation on `service` over the index shows which services shipped.
+
+**Interview questions.**
+
+**Q1. What happens to the application if Logstash goes down?**
+Nothing visible. Events go into a bounded in-memory ring buffer drained by a background thread; if Logstash is gone, the thread keeps trying to reconnect once a second, and once the buffer is full new events are dropped instead of blocking. Requests never wait on logging. The price is that lines logged during the outage are lost, which is acceptable for operational logs and not for an audit trail (the audit log is a file, [section 5.30](#530-the-audit-log-files-and-date-time)).
+
+**Q2. Why ship only three MDC keys?**
+The MDC is a shared bag any library can write to. Shipping all of it means a future credential or personal value in it ends up in an index. An include-list makes the contract explicit.
+
+**Q3. Why make the log index append-only?**
+Logs are evidence. If the writer could update or delete, an attacker who reached Logstash could erase their tracks. `create_doc` and `create_index` let it add lines and nothing more, and retention is done by a lifecycle policy, not by the writer.
+
+**Q4. Why put a trace id in every log line, even for unsampled requests?**
+Sampling decides what is sent to Zipkin, not what gets an id. The id is cheap and sits in the MDC, so a line from a request that was not sampled can still be grouped with the other lines of the same request, and with its trace if it was sampled.
+
+**Q5. Why can't I find my checkout in Kibana?**
+Because Kibana holds log lines, and a clean checkout writes none: booking and payment log failures and admin actions, not every success, since the hot path of a 10,000-buyer sale would write about 100,000 lines. Search Zipkin by the `request.id` tag instead, which finds any traced request.
+
+### 5.35 Distributed tracing: Zipkin
+
+**What it is.** A trace is the tree of everything one request caused. Each unit of work is a span with a start, a duration, tags and a parent. The trace and span ids travel in the W3C `traceparent` header between services, and are carried by hand where there is no HTTP call. Micrometer Tracing creates the spans, an OpenTelemetry bridge implements it, and the Zipkin exporter sends them to Zipkin, which keeps the newest 150,000 in memory.
+
+**Why Surge needs it.** A slow or failed checkout can be in the gateway, in booking, in payment, in a retry, or in the relay that publishes the order afterwards. Metrics say that something is slow, and logs say what one service saw. Only a trace shows where the time went across the hops, including the ones after the response.
+
+**Where it is in the code.**
+
+| What | Where |
+|---|---|
+| Tracing, W3C propagation, sampling and the Zipkin endpoint | each service's `application.yml` under `management.tracing` (`SURGE_TRACING_SAMPLING`, `SURGE_ZIPKIN_ENDPOINT`) |
+| No export without an endpoint | [ZipkinExportGate](common/src/main/java/dev/surge/common/tracing/ZipkinExportGate.java) |
+| The trace continues across the outbox | [OutboxWriter](outbox/src/main/java/dev/surge/outbox/OutboxWriter.java), [OutboxTraceContext](outbox/src/main/java/dev/surge/outbox/OutboxTraceContext.java), [OutboxRelay](outbox/src/main/java/dev/surge/outbox/OutboxRelay.java), column `trace_parent` ([booking V7](booking-service/src/main/resources/db/migration/V7__outbox_trace_parent.sql), [catalog V3](catalog-service/src/main/resources/db/migration/V3__outbox_trace_parent.sql)) |
+| Plumbing kept out of traces | [TraceNoiseAutoConfiguration](common/src/main/java/dev/surge/common/tracing/TraceNoiseAutoConfiguration.java) |
+| Client trace headers dropped at the edge | [web/nginx/api.conf](web/nginx/api.conf) |
+| Tests | [TracingTest](booking-service/src/test/java/dev/surge/booking/tracing/TracingTest.java), [OutboxTracingTest](outbox/src/test/java/dev/surge/outbox/OutboxTracingTest.java) |
+
+**W3C and the Zipkin gate.** Propagation is W3C Trace Context only (no B3). Boot's Zipkin exporter, left alone, would keep trying to send spans to `localhost:9411`, or to a blank URL, every few seconds when there is no Zipkin. So `ZipkinExportGate` turns the exporter off when the endpoint is blank. Tracing itself stays on: spans, the `traceparent` of outgoing calls and the `traceId` in log lines do not depend on Zipkin, and without the overlay nothing is sent anywhere. Spans are exported through a batching processor with a queue, so a request never waits on Zipkin, and a dead Zipkin only drops spans.
+
+**Continuity across the outbox.** The order is written in one transaction and published later by the relay, on another thread, about 400 ms afterwards. Without help that would be a new, unrelated trace. `OutboxWriter` stores the current span's `traceparent` in the outbox row; when the relay sends the row to Kafka or RabbitMQ it opens a span as a child of the stored one. The Kafka and RabbitMQ clients put the trace context in the message headers and the consumers continue from them. So one trace runs from HTTP through the outbox and the broker to the consumers and the follow-up calls they make. A malformed stored value is ignored with a warning and never fails a publish.
+
+**Trace noise.** Spring Security's filter chain made up about half of a checkout's spans (61 spans before the filter, 26 after), and every `@Scheduled` run started a new root trace. `TraceNoiseAutoConfiguration` turns off the Spring Security and scheduler observations, and a span filter never exports a Redis command that has no parent (the hold sweeper's per-second commands would each be a root trace). HTTP, Kafka, RabbitMQ and Redis spans under a request are untouched.
+
+**Client trace headers are dropped.** nginx blanks `traceparent`, `tracestate` and `baggage` from the client, next to the identity-header blanking. Otherwise a visitor could force sampling on its requests by sending a sampled `traceparent`, put requests into a trace id of its choosing, or plant baggage. Every trace starts at the gateway. A caller that reaches the gateway directly (a debug port in the dev overlay) can still continue a trace.
+
+**A known upgrade item.** The OpenTelemetry bridge with the Zipkin exporter is what the design names and what works on Boot 4.0.9, but Boot marks the OpenTelemetry-to-Zipkin auto-configuration as deprecated for removal in 4.2. At that upgrade, move to OTLP with a collector, or to the Brave bridge.
+
+**How to see it.** Open http://127.0.0.1:9411. To follow a request, search by the tag `request.id=<id>` (the id in nginx's access log) or paste a trace id from Kibana. Open a checkout trace: the gateway's server span, its client span to booking, the call to payment (and a second one if the first failed), then, about 400 ms later, the outbox publish spans with the Kafka send and its consumers, and the RabbitMQ send with the ticket consumer.
+
+**Interview questions.**
+
+**Q1. What is the difference between a trace id, a span id and a request id?**
+A trace id names the whole tree of work and travels in `traceparent`. A span id names one unit within it. The request id is Surge's own id from nginx, kept in the logs, in error bodies and in the identity token. Surge also puts it on the first span as the tag `request.id`, so you can go from an id a user can see to the trace.
+
+**Q2. How do you keep a trace going when work is handed over through a database?**
+Store the context with the work. The outbox row has a `trace_parent` column written in the order's transaction, and the relay starts a child span from it. Any hand-over through storage, such as a queue table or a scheduled job, needs the same.
+
+**Q3. Why sample, and what does it cost?**
+Every span costs CPU, memory and network. At 100% under a 10,000-buyer burst the exporters' queues most likely overflowed and dropped about two thirds of the spans, and Zipkin kept only the newest 150,000. At 10% the run was faster and the traces that remain are complete. The decision is made at the first span and carried in `traceparent`, so a trace is whole or absent. Unsampled requests still have ids.
+
+**Q4. Why drop the client's `traceparent` at the edge?**
+It is untrusted input to your tracing system. A sampled flag would force sampling from a client, a chosen trace id could attach requests to someone else's trace, and baggage is passed on to every service. Starting every trace at the gateway keeps the sampling decision yours.
+
+**Q5. Why did you filter spans, and is that safe?**
+Spans for framework plumbing (Spring Security, scheduled runs) are noise that hides the request's own work and costs memory. They are removed as observations, so they are never created. The one export filter drops only Redis spans that have no parent, which are background commands; a Redis span under a request still shows.
+
+### 5.36 Alerting: Prometheus rules, Alertmanager and Mailpit
+
+**What it is.** A Prometheus alert rule is a PromQL expression plus a duration: it fires when the expression has been true for that long. Prometheus sends firing alerts to Alertmanager, which groups them, de-duplicates them and sends a notification (here an email) when they start and when they resolve.
+
+**Why Surge needs it.** A dashboard needs someone to look at it. The five alerts are what a sale operator must hear about without looking: the sale slows, payment is down, errors rise, events stop flowing, or a seat is sold twice.
+
+**Where it is in the code.**
+
+| What | Where |
+|---|---|
+| The five rules | [alerts.yml](docker/observability/prometheus/alerts.yml) |
+| Their unit tests | [alerts.test.yml](docker/observability/prometheus/alerts.test.yml), run in CI with `promtool test rules` in the pinned Prometheus image |
+| Routing and email | [alertmanager.yml](docker/observability/alertmanager/alertmanager.yml) |
+
+| Alert | Fires when | Severity |
+|---|---|---|
+| `CheckoutSlow` | Checkout p95 is above 1 s for 1 minute | warning |
+| `PaymentCircuitOpen` | booking's `payment` circuit breaker is open | critical |
+| `HighErrorRate` | More than 5% of a service's requests answered 5xx for 2 minutes (health checks and scrapes excluded) | critical |
+| `OutboxBacklog` | More than 500 outbox rows are waiting for 1 minute | warning |
+| `SeatsOversold` | `seats_oversold` is above 0 | critical |
+
+**Tested and delivered.** `promtool test rules` feeds each rule synthetic series and checks that it fires, and stays quiet, when it should; CI also runs `promtool check config` and `amtool check-config`. Alertmanager groups by alert name and service, waits 10 seconds before the first email so related alerts arrive together, and sends a `RESOLVED` email as well. The emails go to **Mailpit** at http://127.0.0.1:8025 (from `alerts@surge.local` to `ops@surge.local`). That is deliberate for now: phase 4's `ai-service` is planned to receive these alerts instead and write an incident report.
+
+**`PaymentCircuitOpen` keeps firing on an idle stack.** After payment recovers, the alert stays active until checkouts happen again. Resilience4j moves a breaker from open to half-open lazily, on the first call after the 10-second wait, not on a timer. The gauge `resilience4j_circuitbreaker_state` therefore truthfully says `open` until the next checkout, which becomes a trial call. Once enough trial calls succeed the breaker closes and the alert resolves. Turning on automatic transition would let the state change by itself, but a breaker that goes open, half-open, open with nobody calling would make the alert flap, so the truthful gauge was kept.
+
+**How to see it.** Run the smoke test, or turn payment chaos up on the Ops page (`errorRate` 1.0) and place checkouts a second apart: after 5 failing checkouts the breaker opens, the alert fires and about 10 seconds later the email is in Mailpit. Turn chaos off and check out successfully a few times: the `RESOLVED` email follows. Prometheus's **Alerts** page and Alertmanager show the same state.
+
+**Interview questions.**
+
+**Q1. What is the difference between an alert's `for` and Alertmanager's `group_wait`?**
+`for` is Prometheus waiting for the condition to keep holding before the alert fires at all, so a blip does not notify anyone. `group_wait` is Alertmanager waiting after the first alert of a group so related alerts go out in one notification.
+
+**Q2. How do you test an alert rule?**
+`promtool test rules` with synthetic input series and the expected firing times, in CI. Surge's tests include cases that must stay quiet, for example checkouts that are fast, or a gateway breaker that is open while booking's payment breaker is closed.
+
+**Q3. Why does the circuit-breaker alert not clear by itself on an idle system?**
+Because the breaker really is open until a call tests it. The honest state is more useful than a timer that closes the alert without evidence that payment works again. The first successful checkouts clear it.
+
+**Q4. Why is `SeatsOversold` `for: 0m` and `CheckoutSlow` `for: 1m`?**
+Slowness comes in blips, and a minute filters them out. An oversold seat is a correctness failure with no harmless explanation, so one evaluation is enough.
+
+**Q5. What are the weaknesses of this alerting setup?**
+Alertmanager has no authentication and anything on the overlay's network can reach it ([SECURITY.md](SECURITY.md)), the receiver is a mail catcher, not a pager, the scrape targets are static (one replica each), and nothing alerts if Prometheus itself stops.
+
 ---
 
 ## 6. Coming in later phases
 
-None of this is built yet. It is designed in [docs/DESIGN.md](docs/DESIGN.md), and this guide will grow a section for each piece as it lands.
+Phases 4 and 5 are not built yet. They are designed in [docs/DESIGN.md](docs/DESIGN.md), and this guide will grow a section for each piece as it lands. (Phase 3, observability, is built: sections [5.32](#532-prometheus-and-micrometer) to [5.36](#536-alerting-prometheus-rules-alertmanager-and-mailpit).)
 
 | Technology | Phase | Planned role |
 |---|---|---|
-| Prometheus, Grafana, Alertmanager | 3 | Dashboards and alerts on the metrics every service already counts |
-| Logstash, Elasticsearch, Kibana | 3 | Central, searchable logs from every container |
-| Zipkin (or OpenTelemetry) | 3 | Distributed traces of one request through nginx, the gateway and the services |
 | LLM, RAG, MCP, agents | 4 | Customer assistant, an AI on-call agent that diagnoses incidents, RAG over runbooks, an MCP server |
 | Kubernetes (kind), Jenkins, AWS EC2/S3 | 5 | Deployment manifests, a pipeline, a cloud guide and a recorded demo |
 
-Phase 2 already leaves the seams these will plug into:
+Phase 3 leaves the seams phase 4 plugs into:
 
-- Actuator and Micrometer in every service, with Surge's own counters (`payments_total{result}`, `holds_expired_total`, the `outbox_backlog` gauge). `/actuator/prometheus` is refused to every caller today; phase 3 adds a scrape identity or a separate management port.
-- Request ids: nginx creates one, the gateway and every service keep it (it is also the `rid` claim of the identity token), put it in the logging MDC and return it in every error body. Phase 3's JSON logs will print it on every line.
-- nginx already writes a JSON access log, one structured line per request.
-- Structured events on Kafka: a new consumer group (an analytics or alerting service) can read `orders.v1` from the beginning without any change to booking, exactly as the audit log does.
-- Elasticsearch already runs; phase 3 uses it for logs and phase 4 as a vector store.
+- Alertmanager already receives every alert; today it emails Mailpit, and phase 4's `ai-service` is planned to take that over and write the incident report.
+- Every log line, trace span and error body carries ids that tie one request together (`requestId`, `traceId`), which is what an agent diagnosing an incident needs to read.
+- Prometheus, Zipkin and the log index have HTTP APIs an MCP server can expose as read-only tools.
+- Elasticsearch already runs for search and logs; phase 4 would use it as a vector store.
 - Eureka and Docker Compose would give way to Kubernetes services and manifests in phase 5.
 
 ## 7. Design decisions and trade-offs
@@ -2072,7 +2309,7 @@ The load tester makes its keys unique per run: each run creates a `runId` (a UUI
 
 ### 7.9 Smaller decisions
 
-- **Request ids everywhere.** Nginx creates one, the gateway and the service keep it (only if it is well formed: letters, digits, `.`, `_`, `-`, at most 64), puts it in the logging MDC and the response header, and every error body includes it, so a user can quote it. Note the limit: the MDC holds `requestId`, but Spring Boot's default log pattern does not print it, so today's log lines do not show it. Printing it in every log line comes with the JSON logs planned for phase 3.
+- **Request ids everywhere.** Nginx creates one, the gateway and the service keep it (only if it is well formed: letters, digits, `.`, `_`, `-`, at most 64), puts it in the logging MDC and the response header, and every error body includes it, so a user can quote it. Note the limit: the MDC holds `requestId`, but Spring Boot's default log pattern does not print it, so today's log lines do not show it. With the observability overlay (phase 3) the JSON log lines carry it as `requestId`, next to `traceId` ([section 5.34](#534-logs-logstash-and-kibana)).
 - **Price locked when the hold is made.** The seats are priced (early bird, surge) when the hold succeeds and the prices are stored in the hold; checkout charges exactly that quote. The alternative, pricing at checkout, meant the Pay button could show one amount and the charge be up to 20% higher if surge started while the user was paying. Real ticketing sites lock the price for the length of the hold too. The cost: surge and early bird are judged at hold time, so a hold made one second before surge starts keeps the lower price for up to 5 minutes.
 - **Problem Details for every error** (`application/problem+json`), including errors Spring raises itself and unexpected 500s, so clients branch on a stable `type` instead of parsing messages.
 - **Best-effort side effects.** Publishing seat changes and the Redis cleanup after a commit never fail a request; they log instead. The database result is what counts.
@@ -2099,7 +2336,7 @@ The limits phase 1 stated about itself, and what phase 2 did about each (the one
 - **No encryption inside the stack.** Traffic between containers stays on internal Docker networks but is plain (HTTP, `SASL_PLAINTEXT`). TLS ends at nginx, and only with the production overlay ([docs/DEPLOY.md](docs/DEPLOY.md)).
 - **Retries cost rate-limit tokens.** The gateway's limiters run before its breaker, so a client that retries `503 service-busy` too eagerly gets `429`. A checkout slower than the gateway's 10-second breaker timeout can get `503` while booking completes it; retrying with the same key returns the order (the web app and the load tester do this).
 - **At-least-once side effects.** The ticket email and the audit line can be repeated if a commit fails right after them; never lost.
-- **No observability stack.** Health is open; metrics are refused until phase 3; request ids are propagated but not printed on every log line.
+- **No observability stack (fixed in phase 3).** Health was open and metrics were refused: now a scrape user reads `/actuator/prometheus`, and metrics, logs, traces and alerts are in the optional overlay ([sections 5.32 to 5.36](#532-prometheus-and-micrometer)). Request ids are printed on every shipped log line.
 - **A captured internal token can be replayed** for up to 60 seconds against the one service it names (by design; see [section 5.31](#531-security)).
 - **Local numbers.** The 10,000-buyer run saturated the laptop's CPU; its latencies are queueing, not service time.
 
@@ -2117,6 +2354,27 @@ The limits phase 1 stated about itself, and what phase 2 did about each (the one
 | Rate limits at nginx, the gateway, booking and auth | Each layer knows a different key: IP, user, account | [5.28](#528-rate-limiting-at-the-edge-vs-in-the-service) |
 | One network per store, per-service credentials and ACLs, hardened containers | One compromised container reaches as little as possible | [5.31](#531-security) |
 | The gateway gets its own Redis | Its per-request checks never queue behind booking's hold scripts | [9](#9-the-numbers-and-how-to-explain-them) |
+
+### 7.13 Known limits and follow-ups of phase 3
+
+What phase 3 states about itself. None of it stops the sale or the observability from working.
+
+- **A development overlay.** Prometheus, Alertmanager and Zipkin have no sign-in, the overlay's one `obs` network is shared by everything on it, and it is never part of `compose.prod.yaml`. The accepted risks are in [docs/security/accepted-risks.md](docs/security/accepted-risks.md).
+- **Traces are in memory.** Zipkin keeps the newest 150,000 spans and forgets them on restart. At sampling 1.0 a 10,000-buyer run overflows it; use 0.1 for load runs ([section 9](#phase-3-the-observability-checks-and-the-numbers)).
+- **One replica per service.** Prometheus has static scrape targets, one per service, so a second instance of a service would not be scraped.
+- **Kibana finds only requests that logged.** A clean checkout writes no log line, so Zipkin's `request.id` tag is the way to find any traced request. A per-request access log was not added: it would be about 100,000 lines per load run into the Elasticsearch that catalog search depends on.
+- **`PaymentCircuitOpen` stays firing on an idle stack** until the next checkout, because Resilience4j moves to half-open lazily ([section 5.36](#536-alerting-prometheus-rules-alertmanager-and-mailpit)).
+- **Alert emails go to Mailpit.** Phase 4's `ai-service` is planned to receive them.
+- **The Zipkin exporter path is on its way out.** Boot 4.2 deprecates the OpenTelemetry-to-Zipkin auto-configuration ([section 5.35](#535-distributed-tracing-zipkin)).
+
+Known follow-ups, found while building and checking phase 3 and left for later:
+
+- **`PaymentReconciler` runs are separate root traces.** The scheduler's own observation is switched off (it made a root trace every second for every scheduled job), so each call the reconciler makes to payment-service starts a trace of its own. An explicit observation around `reconcile()` would give one trace per run.
+- **Other background calls are root traces too.** The Eureka client's registry fetches and heartbeats, Prometheus's scrapes and Docker's health checks each appear in Zipkin as a trace of their own. The same filter that drops parentless Redis spans could skip the `/actuator` server spans and root-only Eureka spans.
+- **`gen-secrets.sh` regenerates the keys only when `internal-jwks.json` or `jwt.jwk` is missing.** If one of the three private internal keys (`gateway.jwk`, `booking.jwk`, `notification.jwk`) goes missing alone, the script does not notice, and with `internal-jwks.json` missing but one of them present the key generator refuses to overwrite and asks for `--force`. This predates phase 3.
+- **`kibana-init` restart-loops on a persistent import failure.** It restarts until its import works, so a broken saved-objects file shows as a container that is restarting and not healthy, which is arguably clearer than a one-shot that exited, but it is noisier.
+- **The Kafka lag panel.** `kafka_consumer_fetch_manager_records_lag_max` is NaN for an idle consumer, so the panel shows `records_lag` (the current lag), which is always a number. Kafka's client also exports every topic twice, as `orders.v1` and `orders_v1`.
+- **The gateway's circuit-breaker and bulkhead metrics appear after its first routed request**, so those panels are empty right after a gateway restart. booking's `payment` breaker is created at start-up and is always there. The gateway also logs one warning at start that Spring Cloud Gateway's route-level client meter clashes with the WebClient's (different tag keys); those route client metrics are not exported, and no dashboard uses them.
 
 ## 8. Design BookMyShow: interview script
 
@@ -2259,6 +2517,58 @@ Both would have made the run pass by weakening the system. Failing open would le
 **Q6. What would you do differently next time?**
 Load-test each new hop as soon as it exists, not at the end, and have per-hop metrics from day one: request counts and latency percentiles at nginx, the gateway and booking would have shown "the requests never reach booking" in minutes instead of hours. That is what phase 3 (Prometheus, Grafana, tracing) adds.
 
+### Phase 3: the observability checks and the numbers
+
+Phase 3 had three "done when" checks. They were made live on 2026-11-30, on the same machine as phase 2's run (Windows 11, Docker Desktop with 11.5 GiB, an otherwise idle machine), with the observability overlay on and the load-test overlay added. Together the stack peaked at about 10.2 GiB of those 11.5.
+
+**1. The load test is visible live in Grafana.** The load test with the overlay on, every request traced (sampling 1.0):
+
+| Check | Result |
+|---|---|
+| Sold / oversold | 500 / 0 |
+| Seats marked SOLD match order lines, seat by seat (mismatches) | yes (0) |
+| Buyers who got a successful checkout = seats sold in the run | 500 = 500 |
+| Errors / rate limited / busy retries / checkout retries | 0 / 0 / 0 / 0 |
+| Requests / conflicts | 96,036 / 95,036 |
+| Duration | 65 s |
+
+| Latency (ms, client side) | p50 | p95 | p99 |
+|---|---|---|---|
+| Hold | 4,811 | 16,426 | 26,299 |
+| Checkout | 7,191 | 20,518 | 25,462 |
+
+During the run, the Sale overview's own queries were sent to Grafana every 10 seconds. Holds per second rose from 0 to 26.3, orders per second to 25.6, and `seats_oversold` stayed 0 throughout. booking's own checkout p95 (the Sale overview panel) was between 0.8 and 1.3 s: the 20 s the buyers saw was mostly waiting in front of booking, as in phase 2.
+
+Sampling matters here. At 1.0 the overlay's Zipkin received 440,819 spans, but a 10,000-buyer run makes roughly 1.3 million, so about two thirds were most likely dropped in the services' export queues (an estimate: the drop counter is not exported), Zipkin kept only the newest 150,000, and the run's own checkout traces were gone seconds after it ended. The same test at `SURGE_TRACING_SAMPLING=0.1` passed with 0 errors in 46.6 s (hold p95 7.5 s, checkout p95 14.2 s). Phase 2's two final runs, without the overlay, had checkout p95 of 13.3 and 12.9 s. These are single runs on one machine, so read the difference as an indication that tracing every request costs something under this burst, and tracing a tenth costs nothing visible.
+
+Two things went wrong and are worth knowing. The first 0.1 run failed with 948 errors: the variable had been set in one shell for `up` and not for `run`, so Compose recreated the gateway and auth right before the burst, and the 10,000 buyers hit a gateway that was 16 seconds old (nginx answered 504 after its 30-second timeout). Set the variable in the same shell for both, and let the stack settle. And these load-test numbers were measured before the last review fixes (the trace filtering and the meter rename); afterwards the stack was started twice, the smoke test passed 10 of 10 and the traces and metrics were checked again, but the 10,000-buyer run was not repeated.
+
+**2. One request, followed end to end.** A clean checkout writes no log line, so for this check payment chaos was set to a 50% error rate until a checkout had log lines. Its request id came from nginx's JSON access log. Searching Kibana's `logs-surge-*` for that `requestId` returned payment's warning ("Simulated provider error") with a `traceId`; Zipkin opened that trace, one tree, with no span missing its parent:
+
+```text
+gateway          SERVER  http post /api/bookings/orders        201
+  gateway        CLIENT  redis (rate limit), http post to booking
+    booking      SERVER  http post /api/bookings/orders
+      booking    CLIENT  http post to payment-service          500  (the failed attempt)
+        payment  SERVER  http post /api/payments               500
+      booking    CLIENT  http post to payment-service          200  (the retry)
+        payment  SERVER  http post /api/payments               200
+      booking    PRODUCER outbox publish        (about 400 ms later: the relay's poll)
+        booking  PRODUCER orders.v1 send        -> kafka
+          catalog        CONSUMER orders.v1 process
+          notification   CONSUMER orders.v1 process
+      booking    PRODUCER outbox publish
+        booking  PRODUCER surge.tickets send    -> rabbitmq
+          notification   CONSUMER tickets receive
+            notification CLIENT  http get booking, catalog, auth (each with the service's own server span)
+```
+
+That first trace had 61 spans, and about half were Spring Security's. After they were filtered out (and the scheduler's root traces and parentless Redis spans with them), a checkout trace has 26. The request id is also the tag `request.id` on the gateway and service spans, so Zipkin finds any traced request by it, including the clean ones that Kibana cannot find.
+
+**3. Payment chaos fires an alert, and the email arrives.** The same chaos as the smoke test, with payment's error rate at 100% and checkouts a few seconds apart. After 5 failing checkouts (two attempts of 500 ms each) the breaker opened, and the sixth checkout failed in 12 ms. `PaymentCircuitOpen` fired on the next rule evaluation (it has no `for` delay), and 10 seconds later, after Alertmanager's group wait, `[FIRING:1] PaymentCircuitOpen booking-service` was in Mailpit. `CheckoutSlow` also fired during the slow chaos checkouts (they took 1.1 s each) and resolved a minute later. After chaos was turned off the first clean checkout hit a half-open window that still counted two of the failures, so the breaker opened again, which is correct Resilience4j behaviour; five successful checkouts closed it and `[RESOLVED] PaymentCircuitOpen` followed. The smoke test passed 10 of 10 with the overlay, and 10 of 10 on a fresh stack without it, with no observability container running and no Zipkin or Logstash settings in the services.
+
+**How to follow a request, in short.** From a request id: Zipkin by the `request.id` tag finds any traced request. Kibana finds the requests that logged something (a failure or an admin action), and the `traceId` in the line opens the same trace in Zipkin. From a trace id: Kibana's "By trace ID" lists every line of that request across the services.
+
 ### The phase 1 run (booking alone)
 
 Phase 1's command was `docker compose --profile core --profile loadtest run --rm loadtest --users 10000 --event 1`, with nginx in front of booking-service alone (no gateway, no login: buyers were identified by an `X-User-Id` header).
@@ -2333,6 +2643,8 @@ docker compose -f compose.yaml -f compose.dev.yaml --profile core --profile plat
 ```
 
 The first build takes a while (Maven and npm download everything once). For a real server, the same secret files are written on the server, plus your mail and S3 secrets with `docker/set-secret.sh`; see [docs/DEPLOY.md](docs/DEPLOY.md).
+
+To run the observability overlay on top of this (metrics, dashboards, logs, traces and alerts), see [README, Observability](README.md#observability); what each piece is and how to read it is in [sections 5.32 to 5.36](#532-prometheus-and-micrometer).
 
 **The helpers this guide uses.** Paste them into your Git Bash session, from the repository root:
 
@@ -2467,6 +2779,12 @@ On Windows PowerShell, use `.\mvnw.cmd` instead of `./mvnw`.
 | A service never becomes healthy | A store not healthy yet, or a start-up refusal (missing credential, development key) | `dc logs <service>`; `dc ps` |
 | Want a clean database | Old data from earlier runs | `dc down -v`, then `up -d --build` again |
 | `./mvnw: Permission denied` on Linux or macOS | The executable bit was lost | `chmod +x mvnw` ([.gitattributes](.gitattributes) keeps its line endings as LF) |
+| Prometheus shows a target down, or `/actuator/prometheus` is `401` | The service has no `metrics_password` (an old stack), or the password changed and the container was not recreated | Run `docker/gen-secrets.sh`, then `up -d --force-recreate` the six Spring services (the same `docker compose` command as in [README, Observability](README.md#observability)) |
+| `up` with the observability overlay fails, or a Grafana, Kibana or Logstash container does not start, and `docker/secrets/` has a directory where a password file belongs | The overlay was started before `gen-secrets.sh` ran, so Docker created an empty directory for each missing secret | Run `docker/gen-secrets.sh`: it removes an empty directory and writes the file. A directory with something in it stops the script; remove it yourself |
+| The stack stalls or Docker kills containers with the overlay on | Not enough memory: the overlay peaked at about 10.2 GiB | Give Docker at least 12 GB |
+| A 10,000-buyer run with the overlay fails with 504s, or the dependencies were recreated just before it | `SURGE_TRACING_SAMPLING` differed between `up` and `run`, or the gateway was seconds old | Set it in the same shell (or `.env`) for both, use 0.1, wait a minute after `up` |
+| Kibana finds nothing for a request id | A clean checkout writes no log line | Search Zipkin for the tag `request.id` instead |
+| `PaymentCircuitOpen` is still firing after payment recovered | Resilience4j leaves the breaker open until the next call | Place a checkout; the alert resolves once trial calls succeed |
 
 ## 13. Glossary
 

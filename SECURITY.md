@@ -29,7 +29,7 @@ The threat model is the one the design was audited against: one server running D
 
 **Out of scope**
 
-- Running `compose.dev.yaml` or `compose.loadtest.yaml` on a public host. Both are documented as local only: the dev overlay exposes Mailpit (every email) and S3Mock, and the load-test overlay turns on test-token minting.
+- Running `compose.dev.yaml`, `compose.loadtest.yaml` or `compose.observability.yaml` on a public host. All three are documented as local only: the dev overlay exposes Mailpit (every email) and S3Mock, the load-test overlay turns on test-token minting, and the observability overlay publishes Prometheus, Alertmanager and Zipkin with no sign-in (on `127.0.0.1` only) and shares one flat `obs` network.
 - Vulnerabilities in third-party images or libraries that Surge's configuration does not make reachable; report those upstream. (Do tell me if a pinned version is affected and reachable.)
 - Volumetric denial of service. Surge limits each client, but one server can always be flooded.
 - payment-service's chaos settings: they are an admin-only demo feature, and the admin is trusted.
@@ -43,7 +43,7 @@ The full explanation, with interview questions, is in [LEARN.md section 5.31](LE
 
 nginx is the only container with a published port, and it forwards `/api/` only to the gateway.
 
-- It blanks any `X-User-*`, `X-Forwarded-*` and `X-Real-IP` header the client sends and sets `X-Forwarded-For` to the real peer address ([web/nginx/api.conf](web/nginx/api.conf)).
+- It blanks any `X-User-*`, `X-Forwarded-*` and `X-Real-IP` header the client sends, and sets `X-Forwarded-For` to the real peer address. It also blanks `traceparent`, `tracestate` and `baggage`, so a client cannot force sampling, choose a trace id or plant baggage: every trace starts at the gateway (a caller that reaches the gateway directly, such as through a development debug port, can still continue a trace) ([web/nginx/api.conf](web/nginx/api.conf)).
 - Security headers on every page: `X-Frame-Options DENY`, `nosniff`, `no-referrer`, a Permissions-Policy, COOP and a strict Content-Security-Policy with no inline script or style (the image build fails if Vite ever emits one) ([web/nginx/security-headers.conf](web/nginx/security-headers.conf), [web/Dockerfile](web/Dockerfile)). API responses get `Cache-Control: no-store` ([web/nginx/api-response-headers.conf](web/nginx/api-response-headers.conf)).
 - Body limits (64 KB by default, 16 KB for `/api/auth/`, 6 MB only for the CSV import), client and proxy timeouts, `server_tokens off`, and per-IP connection and request limits, with a separate limit on sign-in and on seat streams ([web/nginx.conf](web/nginx.conf)). Responses are never buffered to disk (`proxy_max_temp_file_size 0`; `/tmp` is a 64 MB `tmpfs`).
 - With the production overlay, nginx runs [web/nginx-tls.conf](web/nginx-tls.conf): TLS 1.2 and 1.3 on 443 with HSTS, and port 80 serves only the Let's Encrypt challenge and redirects the rest to the one configured host name. See [docs/DEPLOY.md](docs/DEPLOY.md).
@@ -87,6 +87,15 @@ nginx is the only container with a published port, and it forwards `/api/` only 
 - Every store and broker has its own users with the least rights: one MySQL user per database ([docker/mysql-init/](docker/mysql-init/)), Redis ACL users limited to their commands, keys and channels ([docker/redis/](docker/redis/)), RabbitMQ with no guest user and per-service permissions ([docker/rabbitmq/](docker/rabbitmq/)), Kafka with SASL/SCRAM, ACLs per topic and group and no topic auto-creation ([docker/kafka/init.sh](docker/kafka/init.sh)), Elasticsearch with security on and a `catalog` user that cannot delete the index ([docker/elasticsearch/init.sh](docker/elasticsearch/init.sh)). Eureka and the config server need HTTP Basic.
 - Every container drops all Linux capabilities, sets `no-new-privileges`, runs read-only as a non-root user, and has pid and memory limits. Base and third-party images are pinned by digest.
 
+### Observability overlay (phase 3)
+
+[compose.observability.yaml](compose.observability.yaml) is a development and demo overlay: it is never part of `compose.prod.yaml`, and its UIs are published on `127.0.0.1` only.
+
+- **The scrape user.** `/actuator/prometheus` answers only to one HTTP Basic user (`prometheus`, `SURGE_METRICS_USER`) whose password is the `metrics_password` secret file. A correct login earns the authority `metrics:scrape`, which the rule for that one path requires and which no JWT or internal identity token can carry, since the role converters produce only `ROLE_<A-Z_>` names. A user, admin or service token is refused on that path, the scrape user can read no other path, a missing password denies the endpoint to everyone, and `SURGE_ENV=prod` refuses a password shorter than 24 characters ([MetricsScrapeUser](common/src/main/java/dev/surge/common/security/MetricsScrapeUser.java)). config-server and discovery are not scraped and expose health only.
+- **Logs.** Logstash's user can only add documents (`create_doc` and `create_index` on `logs-surge-*`, output action `create`): it cannot overwrite, update or delete a log line. Only `traceId`, `spanId` and `requestId` are shipped from the logging context, and a search of every shipped document and container log found no secret value. Logs are deleted after 7 days. Kibana and Grafana read through two least-privilege Elasticsearch users with their own generated passwords.
+- **Failure never stops the product.** A malformed or unreachable Logstash or Zipkin address drops log lines and spans and nothing else ([LogstashShipping](common/src/main/java/dev/surge/common/logging/LogstashShipping.java), [ZipkinExportGate](common/src/main/java/dev/surge/common/tracing/ZipkinExportGate.java)).
+- The observability containers follow the same hardening as the rest of the platform (all capabilities dropped, `no-new-privileges`, read-only root file system, pid and memory limits, images pinned by digest).
+
 ### Supply chain
 
 - Every GitHub Action is pinned to a commit SHA, and workflows have read-only permissions ([ci.yml](.github/workflows/ci.yml)).
@@ -108,4 +117,10 @@ nginx is the only container with a published port, and it forwards `/api/` only 
   - A seat update (`AVAILABLE` or `HELD`) can arrive after `SOLD`. Clicking that seat gets 409 `seat-taken` and the web app reloads the seat map; booking never sells it twice. A per-event sequence number would fix it.
   - Ticket email is at-least-once: a failed commit after sending causes a second, identical email.
   - Trivy's misconfiguration scan is advisory, not a gate.
+  - **Observability overlay** (development and demos only; never in `compose.prod.yaml`; details in [accepted-risks.md](docs/security/accepted-risks.md#observability-overlay-development-and-demo-only)):
+    - One flat `obs` network joins every Spring service, including the edge-facing gateway, to Alertmanager, whose silences API has no authentication. A compromised service on it could silence `SeatsOversold`.
+    - Prometheus, Alertmanager and Zipkin have no sign-in (published on `127.0.0.1` only), and Logstash's TCP input accepts any sender on the `obs` network.
+    - `kibana_reader`, the account you sign in to Kibana with, carries the built-in `kibana_admin` role.
+    - The scrape targets are static, so each service must stay at one replica.
+    - Logs are append-only but not tamper-evident, and are deleted after 7 days.
   - TLS exists only in the production overlay (`compose.prod.yaml`, see [docs/DEPLOY.md](docs/DEPLOY.md)); the local stack is plain HTTP on `127.0.0.1`.

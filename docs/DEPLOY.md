@@ -10,7 +10,7 @@ The examples use the domain `surge.example.com`, the checkout `/opt/surge` and a
 |---|---|
 | `compose.yaml` | The platform: stores, brokers, services, gateway, nginx. Every service runs with `SURGE_ENV=prod`, and every password is a secret file. |
 | `compose.prod.yaml` | Public deployment. nginx serves TLS on 443, and 80 only redirects. Real mail and S3. Every guard is on (`SURGE_PUBLIC_DEPLOYMENT=true`). |
-| `compose.dev.yaml`, `compose.loadtest.yaml`, `compose.tls-local.yaml` | Your own machine only. **Never on the server.** |
+| `compose.dev.yaml`, `compose.loadtest.yaml`, `compose.observability.yaml`, `compose.tls-local.yaml` | Your own machine only. **Never on the server.** |
 
 ## 1. The VM and its firewall
 
@@ -77,11 +77,15 @@ sudo docker/gen-secrets.sh
 `gen-secrets.sh` writes two things:
 
 - `.env` (mode 600). It holds user names and settings only, never a password.
-- `docker/secrets/` (mode 700). It holds one file per password or key: MySQL root and four per-service users, Redis, RabbitMQ, Kafka SCRAM, Elasticsearch, Eureka, the config server, the admin password, the ticket QR HMAC key, the S3 keys, the JWT RSA key and the internal ES256 keys.
+- `docker/secrets/` (mode 700). It holds one file per password or key: MySQL root and four per-service users, Redis, RabbitMQ, Kafka SCRAM, Elasticsearch, Eureka, the config server, the admin password, the ticket QR HMAC key, the S3 keys, `metrics_password` (the one Prometheus scrapes `/actuator/prometheus` with: every Spring service mounts it), the JWT RSA key and the internal ES256 keys. It also writes five passwords that only the observability overlay uses (`logstash_writer_password`, `kibana_system_password`, `kibana_reader_password`, `grafana_admin_password`, `grafana_reader_password`); a production deployment does not use them.
 
 Run it as root on the server, so each key file is owned by the uid of the container that reads it. Every value is random, and no value is printed.
 
 **It never overwrites.** Without `--force` it writes only what is missing: if `.env` is lost, it rewrites only `.env`; if one file is deleted, it rewrites only that file.
+
+**Upgrading an existing install.** Phase 3 added `metrics_password` and the five overlay passwords. Run `sudo docker/gen-secrets.sh` again after `git pull` and before the next `up`: it writes only what is missing, and every Spring service needs `metrics_password`. Docker creates an empty directory where a mounted secret file is missing, so an `up` before the script leaves empty directories in `docker/secrets/`. The script removes an empty one and writes the file; a directory with something in it stops the script, with nothing written, and you remove it yourself. Then `up -d --build` as usual (the services are recreated to mount the new file).
+
+**The observability overlay is for development and demos, not production.** `compose.observability.yaml` (Prometheus, Alertmanager, Grafana, Zipkin, Logstash, Kibana) is never part of `compose.prod.yaml`. Prometheus, Alertmanager and Zipkin have no sign-in and it shares one flat internal network ([docs/security/accepted-risks.md](security/accepted-risks.md#observability-overlay-development-and-demo-only)); do not start it on the server. Production monitoring is yours to choose: `/actuator/prometheus` on every Spring service answers only to the scrape user (`prometheus`, the `metrics_password` file) over the internal network, so a Prometheus of your own on that network can read it.
 
 **What `--force` replaces.** Every generated password and key, so read the rotation notes in step 11 first. It keeps:
 - the provider secrets (`mail_password`, `s3_access_key`, `s3_secret_key`);
@@ -214,7 +218,7 @@ sudo docker compose -f compose.yaml -f compose.prod.yaml --profile core --profil
 
 Wait until every service is `healthy` and `kafka-init` and `es-init` have exited with 0. A service that refuses to start names the setting it wants in its log, never the value. Read it with `docker compose … logs <service>`.
 
-**Never** add `compose.dev.yaml`, `compose.loadtest.yaml` or `compose.tls-local.yaml` on the server, and never start the `smoke` or `loadtest` profiles there. Leave `SURGE_AUTH_TEST_TOKENS` unset.
+**Never** add `compose.dev.yaml`, `compose.loadtest.yaml`, `compose.observability.yaml` or `compose.tls-local.yaml` on the server, and never start the `smoke` or `loadtest` profiles there. Leave `SURGE_AUTH_TEST_TOKENS` unset.
 
 > **The smoke tool is destructive.** Its last step turns payment chaos off and **resets event N** (default 1) with the admin token, which deletes that event's holds, orders and tickets. It therefore refuses a `--base-url` whose host is not local (`localhost`, `127.0.0.1`, `::1`, a single-label Docker name such as `web`, `*.localhost`, `*.test`) and exits with code 2. Against anything else it needs `--destructive`. Never pass it to a server with real sales.
 
@@ -286,6 +290,7 @@ The simplest way to rotate one generated password is to delete its file and run 
 | Admin password | Delete `surge_admin_password` and rerun `gen-secrets.sh` (or write your own with `set-secret.sh`), then `dc up -d --force-recreate auth-service`. The new password works and the old one gets `401`. |
 | JWT key | `docker/gen-jwt-key.sh --force docker/secrets/jwt.jwk`, then `dc up -d --force-recreate auth-service`. Everyone signs in again. auth can also serve the old public key for one token lifetime (`SURGE_JWT_PREVIOUS_KEY_FILE`, see auth's `jwt/JwtKeys`), but compose does not mount one yet. |
 | Eureka, config | Delete `eureka_password` or `config_password` and rerun `gen-secrets.sh`, then `dc up -d --force-recreate`. Every Spring service, discovery and config-server read them, so recreate them all. |
+| Metrics scrape password | Delete `metrics_password` and rerun `gen-secrets.sh`, then `dc up -d --force-recreate` every Spring service (gateway, auth, booking, catalog, payment, notification) and, if you run your own Prometheus, give it the new value. The old one gets `401`. |
 | Kafka users | Delete the `kafka_*_password` file and rerun `gen-secrets.sh`, then `dc up -d --force-recreate kafka kafka-init` and the service that uses that user. |
 | Elasticsearch `catalog` | Delete `elasticsearch_catalog_password` and rerun `gen-secrets.sh`, then `dc up -d --force-recreate es-init catalog-service`. |
 | Redis, RabbitMQ | Delete the `redis_*` or `rabbit_*` password file and rerun `gen-secrets.sh` (it renders the ACL or definitions again). Then `dc up -d --force-recreate` the store (`redis`, `redis-edge` or `rabbitmq`) and its services. |

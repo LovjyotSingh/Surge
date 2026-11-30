@@ -136,6 +136,101 @@ the stale seat gets 409 `seat-taken`, and the web app reloads the seat map. Nobo
 **What would fix it.** A per-event sequence number on each broadcast, so the browser ignores an update older than
 the one it has already applied.
 
+### Observability overlay (development and demo only)
+
+These come from `compose.observability.yaml`, the optional phase 3 overlay. It is a development and demo overlay like
+`compose.dev.yaml`: it is never part of `compose.prod.yaml`, its UIs are published on `127.0.0.1` only, and without it
+none of the following exists. DEPLOY.md says not to use it on a server.
+
+#### One flat `obs` network, and Alertmanager's unauthenticated silences API
+
+**Risk.** Every Spring service (gateway, auth, booking, catalog, payment, notification), Prometheus, Alertmanager,
+Zipkin, Logstash and the other observability containers share one internal network, `obs`, so each member can reach
+the others' ports. Alertmanager has no authentication, so any member of `obs`, the edge-facing gateway included, can
+call its API, create a silence and silence `SeatsOversold` (or any other alert) while a seat is being oversold. In the same way any
+member can post fake spans to Zipkin. Prometheus, Alertmanager and Zipkin also have no sign-in for someone who reaches
+their published ports, which are bound to `127.0.0.1`.
+
+**Why it is accepted.** The overlay is for development and demos on one machine. Exploiting this needs a compromised
+container that is already on the network, which is a stronger position than the threat model's starting point (an
+attacker who can reach nginx), and the worst result is a missed alert or a forged trace, not a change to the sale: the
+product does not depend on the overlay, and the oversell guarantee is the database's unique constraint.
+
+**Mitigation today.** `obs` is an internal network (no route out). The overlay is never in `compose.prod.yaml`. Every
+published port is on `127.0.0.1`, and CI fails if the overlay publishes any port elsewhere. The containers are
+hardened like the rest of the platform.
+
+**What would fix it.** One network per direction (services to Zipkin and Logstash only; Prometheus to the services;
+nothing but Prometheus to Alertmanager), and a sign-in in front of Alertmanager's API (its web configuration with HTTP
+Basic, or a reverse proxy) before the overlay is ever used on a server.
+
+#### Logstash's TCP input has no authentication
+
+**Risk.** Logstash accepts JSON lines on TCP port 5000 from any sender on the `obs` network, with no TLS and no
+credentials. A compromised container could write forged log lines (a fake `ADMIN_ACTION`, say) into `logs-surge-*`.
+
+**Why it is accepted.** Same position as above: it needs a container already on the internal network, and the logs are
+operational evidence for a demo, not an audit trail (the audit log is a file in notification-service).
+
+**Mitigation today.** The input is reachable only inside `obs`. Each line is limited to 1 MiB. Logstash's own API listens
+on `127.0.0.1` inside its container. Its Elasticsearch user can only add documents, never change or delete one, so a
+forged line cannot erase a real one.
+
+**What would fix it.** TLS with client certificates on the input (or shipping through a beats-style authenticated
+channel), and a network that only the services can reach.
+
+#### `kibana_reader` carries the `kibana_admin` role
+
+**Risk.** The account you sign in to Kibana with, `kibana_reader`, has the built-in `kibana_admin` role, which grants
+every Kibana feature (saved objects, data views, settings), not just Discover. Its Elasticsearch role, `logs_reader`,
+still limits what data it can read to searching `logs-surge-*`.
+
+**Why it is accepted.** It is the single demo account for a local overlay, signed in on `127.0.0.1`. A narrower Kibana
+role has to be written feature by feature and changes between Kibana versions.
+
+**Mitigation today.** The Elasticsearch side is least-privilege: the account cannot read catalog's index, write any
+index or change the cluster. The saved searches are reset whenever `kibana-init` starts, so an edit to them does not
+persist.
+
+**What would fix it.** A custom Kibana role granting only Discover and read access to the data view.
+
+#### Static scrape targets assume one replica per service
+
+**Risk.** Prometheus scrapes six fixed addresses (`auth-service:8082`, `booking-service:8081`, ...). A second instance
+of a service would not be scraped, and dashboards would show only the first.
+
+**Why it is accepted.** Surge runs one instance of each service (see the single-instance risk above), so this is
+consistent with how it is deployed.
+
+**What would fix it.** Service discovery for Prometheus (the Eureka or DNS service-discovery configuration, or
+Kubernetes's, in phase 5), and instance labels in the dashboards that already group by `service`.
+
+#### Client trace headers: dropped at nginx, not at the gateway
+
+**Risk.** nginx blanks `traceparent`, `tracestate` and `baggage` from clients, so a client of the public API cannot
+force sampling, choose a trace id or plant baggage. The gateway itself still honours an incoming `traceparent`, so a
+caller that reaches the gateway without nginx can continue (or force sampling of) a trace. In the development overlay
+the gateway has a debug port for exactly that.
+
+**Why it is accepted.** The only published port in the base platform is nginx's, and the debug ports exist only in
+`compose.dev.yaml`, bound to `127.0.0.1`. A trace id has no authority: it grants nothing.
+
+**What would fix it.** A gateway filter that starts a new trace for every request that did not come from a trusted
+proxy address, as the gateway already does for `X-Forwarded-For`.
+
+#### Logs are append-only, not tamper-evident, and short-lived
+
+**Risk.** The log index is append-only for its writer, but an Elasticsearch administrator could still change or delete
+documents, and nothing signs or chains them. An index lifecycle policy deletes each daily index 7 days after creation,
+so evidence of an incident older than a week is gone (traces are gone sooner: Zipkin keeps the newest 150,000 spans in
+memory and loses them on restart).
+
+**Why it is accepted.** The logs are for diagnosing a demo, and 7 days keeps the disk that catalog's index shares from
+filling. The one record that must last, the audit of `orders.v1`, is a separate daily file.
+
+**What would fix it.** Ship the logs to storage with write-once retention, and raise or remove the retention for the
+indexes that matter.
+
 ## Accepted dependency risks
 
 There are currently no accepted dependency risks. `osv-scanner.toml` has no `[[IgnoredVulns]]` entries.

@@ -1,12 +1,12 @@
 # Surge: design
 
-This is the design for all five phases of Surge. Phases 1 and 2 are **built**; phases 3 to 5 are **planned, not built**. For what actually exists, read [README.md](../README.md) (how to run it, the API, the load-test result, the limits) and [LEARN.md](../LEARN.md) (a walkthrough of the code). Where an early decision here differed from what was built, this document describes what was built.
+This is the design for all five phases of Surge. Phases 1, 2 and 3 are **built**; phases 4 and 5 are **planned, not built**. For what actually exists, read [README.md](../README.md) (how to run it, the API, the load-test result, the limits) and [LEARN.md](../LEARN.md) (a walkthrough of the code). Where an early decision here differed from what was built, this document describes what was built.
 
 | Phase | Scope | Status |
 |---|---|---|
 | 1 | Core booking: holds, checkout, outbox, load test, web app | Built |
 | 2 | Microservices platform: auth, catalog, payment, notification, gateway, config, discovery | Built |
-| 3 | Observability: metrics, dashboards, logs, traces, alerts | Planned |
+| 3 | Observability: metrics, dashboards, logs, traces, alerts | Built |
 | 4 | AI: customer assistant, on-call agent, RAG, MCP server | Planned |
 | 5 | Delivery: Kubernetes, Jenkins, AWS guide, demo | Planned |
 
@@ -47,7 +47,7 @@ The hard problem is the moment a big sale opens: thousands of users try to book 
 - **Java 25 (LTS).** Since JDK 24 (JEP 491), virtual threads are no longer pinned inside `synchronized` blocks.
 - **Spring Boot 4.0.9 and Spring Cloud 2025.1.4**, one Boot version across all modules. The Spring AI release line for phase 4 is chosen when that phase starts, against the Boot version then in use.
 - **Build:** Maven Wrapper (`mvnw`), so no global Maven install is needed.
-- **Data and infrastructure (Docker images, pinned by digest):** MySQL 8.4, Redis 7.4, Kafka 4.1 (KRaft, single broker), RabbitMQ 4 (management UI), Elasticsearch 9.2 (single node), Mailpit and Adobe S3Mock (development overlay only), nginx 1.30. Planned: Logstash, Kibana, Prometheus, Alertmanager, Grafana, Zipkin.
+- **Data and infrastructure (Docker images, pinned by digest):** MySQL 8.4, Redis 7.4, Kafka 4.1 (KRaft, single broker), RabbitMQ 4 (management UI), Elasticsearch 9.2 (single node), Mailpit and Adobe S3Mock (development overlay only), nginx 1.30. Observability overlay (phase 3, development and demos only): Prometheus, Alertmanager, Grafana, Logstash, Kibana (the same Elasticsearch node) and Zipkin.
 - **Frontend:** Vite, React and TypeScript, tested with Vitest. A dark, minimal UI that works down to 320 px wide.
 
 ## 5. Architecture
@@ -72,7 +72,7 @@ Built (phases 1 and 2):
                   +-- seats left, sales stats, from orders.v1
 ```
 
-Planned additions: every service exports metrics to Prometheus, JSON logs to Logstash then Elasticsearch then Kibana, and traces to Zipkin (phase 3); Alertmanager posts alerts to an `ai-service`, which also runs the customer assistant and talks to an `mcp-server` that exposes read-only operations tools (phase 4).
+Phase 3 adds an optional overlay beside this (section 10): every Spring service exports metrics to Prometheus, JSON logs to Logstash then Elasticsearch then Kibana, and traces to Zipkin; Alertmanager emails alerts to Mailpit. Planned: from phase 4 on, Alertmanager posts alerts to an `ai-service`, which also runs the customer assistant and talks to an `mcp-server` that exposes read-only operations tools.
 
 ### 5.1 Modules
 
@@ -193,7 +193,7 @@ All LLM calls go through one `LlmClient` in `ai-service` (a Spring AI `ChatClien
 
 Built:
 - Every service returns Problem Details JSON (RFC 9457) with `type`, `title`, `status`, `detail` and `requestId`.
-- A request ID (`X-Request-Id`) is propagated through nginx and the gateway to the services. Linking it to a trace ID comes with phase 3.
+- A request ID (`X-Request-Id`) is propagated through nginx and the gateway to the services. Phase 3 links it to the trace: the request ID is a tag on the first span (`request.id`) and a field of every shipped log line, next to `traceId` (section 10).
 - Validation: Jakarta Bean Validation on request records, returning `400` with field errors.
 - Common statuses: `401` bad or missing token, `403` wrong role or unverified email, `404`, `409` seat conflict, `402` payment failed, `429` rate limited (with `Retry-After`), `503` when a circuit is open or a dependency is busy (the body explains which). The README lists them all.
 - The gateway wraps each route in a circuit breaker with a fallback; booking calls payment through its own breaker and timeout. Timeouts nest (nginx, then gateway, then breaker, then the stores), so a stuck dependency becomes a fast, retryable `503`.
@@ -201,23 +201,30 @@ Built:
 - Kafka consumers are idempotent: they record processed message IDs and skip duplicates. Messages that keep failing go to a dead-letter topic (for example `orders.v1.audit.DLT`, one per consumer).
 - The outbox relay retries failed publishes on the next poll.
 
-Planned (phases 3 and 4): an `outbox_backlog` gauge and alert; the AI never throws to the user, so an exhausted budget, an unavailable model or a reached step limit all return a readable fallback message.
+Built in phase 3: the `outbox_backlog` gauge and its alert. Planned (phase 4): the AI never throws to the user, so an exhausted budget, an unavailable model or a reached step limit all return a readable fallback message.
 
-## 10. Observability (phase 3, planned)
+## 10. Observability (phase 3, built)
 
-The seams exist from phase 2: Actuator and Micrometer counters in the services, request IDs, and structured events on Kafka. The planned work:
+Phase 3 is an optional overlay, `compose.observability.yaml`, used on top of `compose.dev.yaml` (profile `observability`). It is for development and demos and is never part of `compose.prod.yaml`. Nothing in the product depends on it: without it the services send their metrics nowhere, ship no logs and export no spans, and a service whose Zipkin or Logstash is down drops spans and log lines and keeps serving. Its UIs are published on `127.0.0.1` only: Grafana 3000, Prometheus 9091, Zipkin 9411, Kibana 5601 and Alertmanager 9093, with Mailpit (8025) receiving the alert emails.
 
-- **Metrics:** Micrometer to Prometheus (`/actuator/prometheus`; it is currently refused to every caller until a scrape identity exists). Custom metrics: `holds_created_total`, `holds_conflict_total`, `holds_expired_total`, `orders_confirmed_total`, `seats_oversold_total` (must stay 0), `outbox_backlog`, a `checkout_latency` histogram, and the LLM metrics from section 8.1. Built-in: JVM, virtual threads, HTTP, Hikari pool, Resilience4j, Kafka consumer lag.
-- **Dashboards (Grafana, provisioned from JSON in the repo):** sale overview, service health, resilience, AI cost.
-- **Logs:** a Logback JSON encoder to Logstash to Elasticsearch `logs-*` to Kibana, with saved searches by `traceId`, `requestId`, `service` and `level`.
-- **Traces:** Micrometer Tracing (OpenTelemetry bridge) to Zipkin, with spans across gateway, booking and payment, and across Kafka and RabbitMQ hops.
-- **Alerts (Prometheus rules to Alertmanager to `ai-service`):** checkout p95 above 1 s for 1 minute, payment circuit open, error rate above 5%, outbox backlog above 500, any oversold seat.
+- **Metrics:** Micrometer to Prometheus, which scrapes the six Spring services (gateway, auth, booking, catalog, payment, notification) every 5 seconds over the internal `app` network. `/actuator/prometheus` answers only to one HTTP Basic scrape user with the `metrics_password` secret; its authority, `metrics:scrape`, cannot be minted by any token. config-server and discovery are infrastructure, serve health only and are not scraped. Custom metrics: `holds_placed_total`, `holds_conflict_total{reason}`, `holds_expired_total`, `orders_confirmed_total`, `seats_oversold` (a gauge that must stay 0, refreshed every 30 s), `outbox_backlog`, `checkout_latency{outcome}` (a histogram) and `payments_total{result}`. Built in: JVM, virtual-thread pinning, HTTP, the Hikari pool, Resilience4j and the Kafka consumer. One meter filter in `common` gives `http.server.requests` eight SLO buckets (50 ms, 100 ms, 250 ms, 500 ms, 1 s, 2 s, 5 s, 10 s) so dashboards can estimate a p95. The LLM metrics of section 8.1 come with phase 4.
+- **Dashboards (Grafana, provisioned read-only from JSON in the repository, checked in CI):** Sale overview, Service health and Resilience. The AI cost dashboard comes with phase 4.
+- **Logs:** each service sends JSON lines (a Logback appender that never blocks and drops events when its buffer is full) to Logstash, which writes them to the existing Elasticsearch node as `logs-surge-YYYY.MM.dd`, kept 7 days, append-only. Only `traceId`, `spanId` and `requestId` are shipped from the logging context, next to `service`. Kibana has a data view and saved searches by trace ID and request ID and for errors by service.
+- **Traces:** Micrometer Tracing (OpenTelemetry bridge, W3C `traceparent`) to Zipkin, which keeps the newest 150,000 spans in memory. One trace follows a request across gateway, booking and payment and across the outbox, Kafka and RabbitMQ hops. nginx drops a client's own trace headers, so every trace starts at the gateway. Sampling is 1.0 in the overlay and is set with `SURGE_TRACING_SAMPLING`; use 0.1 for load runs.
+- **Alerts (Prometheus rules to Alertmanager to email in Mailpit):** checkout p95 above 1 s for 1 minute, payment circuit open, error rate above 5% for 2 minutes, outbox backlog above 500 for 1 minute, any oversold seat. The rules have unit tests (`promtool`) in CI. The receiver moves to phase 4's `ai-service` when it exists.
+
+Where the build differs from the first design of this section:
+- The counter is `holds_placed_total`, not `holds_created_total`: Prometheus's client library drops a `_created` suffix (OpenMetrics reserves it for creation timestamps), so the first name was exported as `holds_total`.
+- The oversell meter is `seats_oversold`, a gauge, not the counter `seats_oversold_total`.
+- Alerts go to Alertmanager and then to Mailpit by email, not to an `ai-service`, until phase 4.
+- Request-ID and trace-ID linking is by the `request.id` span tag and the shipped `requestId` and `traceId` fields.
+- Known upgrade item: Boot 4.2 deprecates the OpenTelemetry-to-Zipkin auto-configuration; the exporter path is then replaced (OTLP with a collector, or Brave).
 
 ## 11. Delivery (phase 5, planned)
 
 Today there is one parameterised service image, hardened Compose files for local, load-test and production use, and GitHub Actions CI (tests, image builds with Trivy, CodeQL, dependency scanning); see the README and [DEPLOY.md](DEPLOY.md). The planned work:
 
-- **Docker:** extra Compose profiles for the observability and AI stacks, and a target of the full stack in about 12 GB of RAM.
+- **Docker:** the observability overlay exists (phase 3, about 10.2 GiB with the whole stack running); an extra Compose profile for the AI stack is planned, with the full stack targeted at about 12 GB of RAM.
 - **Kubernetes:** Kustomize manifests for a local `kind` cluster: Deployments, Services, ConfigMaps and Secrets, readiness and liveness probes on actuator health groups, a horizontal pod autoscaler on booking-service, and an Ingress. Stateful infrastructure in Kubernetes stays minimal (MySQL, Redis); the rest stays in Compose for the demo.
 - **CI:** a `Jenkinsfile` that mirrors the GitHub Actions stages plus a deploy to kind, with instructions to run Jenkins locally in Docker.
 - **AWS (documented, not applied):** an EC2 free-tier setup, a slim Compose file for it, an S3 bucket for tickets through the same AWS SDK code (only the endpoint and credentials change), and least-privilege IAM notes.
@@ -231,8 +238,9 @@ Each phase ends with CI green, the README updated, the LEARN.md sections for tha
    *Done when:* the stack starts with Docker Compose; the concurrency integration test passes (2,000 concurrent buyers on 100 seats sell exactly 100); the load test of 10,000 buyers and 500 seats reports 500 sold and 0 oversold.
 2. **Microservices platform (built).** auth, catalog, payment, notification, gateway, config-server, discovery; Kafka, RabbitMQ, Elasticsearch, Mailpit, S3.
    *Done when:* login, search (typo-tolerant, filters, location), hold and checkout work through the gateway with a JWT; a ticket PDF with a QR code lands in the S3 store and an email in Mailpit; Kafka updates search availability and the audit file; payment chaos opens the circuit breaker; hammering an endpoint returns `429`.
-3. **Observability (planned).** Prometheus, Alertmanager, Grafana, Logstash, Kibana, Zipkin.
+3. **Observability (built).** Prometheus, Alertmanager, Grafana, Logstash, Kibana, Zipkin, as the optional overlay `compose.observability.yaml`.
    *Done when:* the load test is visible live in Grafana; any request can be followed by trace ID through Kibana and Zipkin; a chaos scenario fires an alert.
+   *Shown live (2026-11-30):* the 10,000-buyer test sold 500, oversold 0, with 0 errors, while the Sale overview showed holds per second rising to 26.3, orders per second to 25.6 and `seats_oversold` at 0. A request id from nginx's log found its log lines in Kibana, whose trace ID opened one Zipkin trace (gateway, booking, payment with its retry, the outbox relay, Kafka, RabbitMQ and their consumers). Payment chaos opened the circuit breaker, and the `PaymentCircuitOpen` alert reached Mailpit as an email within about 10 seconds, followed by the `RESOLVED` email after recovery. The smoke test passed 10 of 10 with and without the overlay.
 4. **AI (planned).** `ai-service`, `mcp-server`, runbooks, the assistant UI, Ops incidents.
    *Done when:* the assistant answers the example query and proposes a hold the user confirms; the on-call agent writes a correct report for at least 2 chaos scenarios; the MCP server works from a desktop MCP client; the AI cost dashboard shows real calls; budget exhaustion is handled gracefully.
 5. **Delivery (planned).** Polished Dockerfiles, kind manifests, a Jenkinsfile, the AWS guide, the demo script.
@@ -252,14 +260,15 @@ Each phase ends with CI green, the README updated, the LEARN.md sections for tha
 | JWT | auth-service issues RS256 tokens; the gateway validates them against the JWKS | Built |
 | Redis | Atomic holds (Lua), sold-seat sets, expiry sorted set, pub/sub for SSE, idempotency keys, rate limiting, token denylist | Built |
 | Elasticsearch | Event search (fuzzy, filters, geo distance) | Built |
-| Elasticsearch (logs, vector store) | Log storage and the RAG index | Planned |
+| Elasticsearch (logs) | `logs-surge-*`, written by Logstash, searched in Kibana (observability overlay) | Built |
+| Elasticsearch (vector store) | The RAG index | Planned |
 | RabbitMQ | The `tickets` work queue with retries and a DLQ | Built |
 | Kafka | `orders.v1` (consumed by catalog and by notification's audit log) and `catalog.v1` (catalog to booking seat inventory), with dead-letter topics | Built |
 | S3 | AWS SDK v2 against an S3-compatible store locally | Built |
 | Docker | Dockerfile and Compose files | Built |
 | Microservices, API gateway, config server, Eureka, nginx | gateway, config-server, discovery, nginx | Built |
 | Circuit breaker, rate limiting | Resilience4j on payment calls and gateway routes; Redis token buckets at the gateway and on holds | Built |
-| Prometheus, Grafana, Micrometer, Logstash, Kibana, tracing | Section 10 | Planned |
+| Prometheus, Alertmanager, Grafana, Micrometer, Logstash, Kibana, Micrometer Tracing and Zipkin | Section 10 | Built (observability overlay) |
 | LLM, prompt engineering, agentic patterns, RAG, MCP, cost tracking | Section 8 | Planned |
 | Kubernetes, Jenkins, AWS EC2 | Section 11 | Planned |
 
@@ -272,6 +281,7 @@ Built:
 - **Contract-ish:** shared message records in `common`, with JSON round-trip tests so producers and consumers agree.
 - **Frontend:** Vitest and Testing Library for the seat map, countdown and checkout states.
 - **End to end:** the smoke test in `tools/smoke`.
+- **Observability:** unit tests for the alert rules (`promtool test rules`), the scrape user, the metric names the real scrape exports, log shipping, trace filtering and trace continuity across the outbox, and a checker for the Grafana dashboards, all in CI.
 
 Planned for phase 4: LLM calls behind an interface with a stub for tests, so the tests cover tool-call loops, step limits, budget and cache behaviour without calling OpenRouter, plus one optional live smoke test that runs only when a key is present.
 
