@@ -74,7 +74,11 @@ public class CheckoutService {
         this.metrics = metrics;
     }
 
-    /** Times the whole checkout by outcome and counts a newly confirmed order (a replay is not a new order). */
+    /**
+     * Times the whole checkout by outcome and counts a newly confirmed order (a replay is not a new order). conflict:
+     * a seat was taken, the hold is gone (expired, or not this buyer's) or the same Idempotency-Key is still in
+     * progress; payment_failed: a decline, or a payment that is unavailable or in doubt; error: anything else.
+     */
     public CheckoutOutcome checkout(String userId, String idempotencyKey, String holdId) {
         Timer.Sample sample = metrics.startCheckout();
         String outcome = "error";
@@ -85,7 +89,8 @@ public class CheckoutService {
                 metrics.orderConfirmed();
             }
             return result;
-        } catch (SeatConflictException | RequestInProgressException e) {
+        } catch (SeatConflictException | RequestInProgressException | HoldNotFoundException e) {
+            // HoldNotFound is a hold that expired (or was never this user's): routine during a sale, not a fault
             outcome = "conflict";
             throw e;
         } catch (PaymentFailedException | PaymentUnavailableException e) {

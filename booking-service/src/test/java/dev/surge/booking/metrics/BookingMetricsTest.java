@@ -16,6 +16,7 @@ import java.nio.charset.StandardCharsets;
 import java.util.Base64;
 import java.util.List;
 import java.util.Set;
+import java.util.UUID;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -101,6 +102,20 @@ class BookingMetricsTest {
         assertThat(latencyCount("confirmed") - latency).isEqualTo(1);
         assertThat(meters.find("checkout_latency").tag("outcome", "confirmed").timer().takeSnapshot()
                 .histogramCounts()).isNotEmpty();
+    }
+
+    @Test
+    void aCheckoutOfAnExpiredHoldIsAConflictNotAnError() throws Exception {
+        // an expired hold is gone from Redis, exactly like one that never existed: routine during a sale
+        long conflict = latencyCount("conflict");
+        long error = latencyCount("error");
+
+        mvc.perform(post("/api/bookings/orders").with(Identity.user("u1")).header("Idempotency-Key", "metrics-key-3")
+                .contentType(MediaType.APPLICATION_JSON).content("{\"holdId\":\"" + UUID.randomUUID() + "\"}"))
+                .andExpect(status().isNotFound());
+
+        assertThat(latencyCount("conflict") - conflict).isEqualTo(1);
+        assertThat(latencyCount("error") - error).isZero();
     }
 
     @Test
