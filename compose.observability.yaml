@@ -21,8 +21,9 @@
 #     docker/observability/grafana). config-server and discovery are not scraped or traced (health only).
 #   - Every Spring service sends its spans to zipkin (in memory: gone on restart) and its JSON log lines to logstash,
 #     which writes them to the existing Elasticsearch as logs-surge-YYYY.MM.dd (kept 7 days); kibana shows them, and
-#     the one-shot kibana-init creates the data view and saved searches. The one-shot es-obs-init creates the index
-#     template, retention and least-privilege users for this (docker/observability/elasticsearch/init.sh).
+#     kibana-init creates the data view and saved searches and stays up, healthy once they exist. The one-shot
+#     es-obs-init creates the index template, retention and least-privilege users for this
+#     (docker/observability/elasticsearch/init.sh).
 #   - Nothing in the product depends on these containers: a service whose Zipkin or Logstash is down drops spans and
 #     log lines and keeps serving, and compose.yaml's es-init is untouched (a failed es-obs-init stops only logstash,
 #     kibana, kibana-init and grafana). Without this file, nothing above exists and nothing is sent anywhere.

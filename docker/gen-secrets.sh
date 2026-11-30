@@ -214,7 +214,8 @@ chmod 700 "$secrets" || true
 # take one for an existing secret and keep it, and writing a key or ACL over one fails. An empty one is removed, and
 # its file is then written like any missing one. A directory with something in it is never touched: the script stops,
 # with nothing written.
-for name in $passwords redis-users.acl redis-edge-users.acl rabbitmq-definitions.json internal-jwks.json jwt.jwk; do
+for name in $passwords redis-users.acl redis-edge-users.acl rabbitmq-definitions.json internal-jwks.json jwt.jwk \
+    gateway.jwk booking.jwk notification.jwk; do
     [ -d "$secrets/$name" ] || continue
     rmdir -- "$secrets/$name" 2> /dev/null || {
         echo "docker/secrets/$name is a directory that is not empty, not a secret file: remove it and run this" \
