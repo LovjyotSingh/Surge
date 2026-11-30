@@ -1,5 +1,5 @@
 #!/bin/sh
-# One-shot setup run by the kibana-init container (compose.observability.yaml) on every `compose up`, idempotent:
+# Setup run by the kibana-init container (compose.observability.yaml) whenever it starts, idempotent:
 # imports saved-objects.ndjson into Kibana with overwrite, so the objects below exist exactly as that file says.
 #
 #   data view   logs-surge-* (id logs-surge, time field @timestamp): the daily indices Logstash writes
@@ -7,7 +7,8 @@
 #               (columns service, level, traceId, requestId, message)
 #
 # It signs in as kibana_reader (es-obs-init: kibana_admin plus read on logs-surge-*), the user you
-# sign in to Kibana with. A search you change in Kibana is reset on the next `up`: save your own under another name.
+# sign in to Kibana with. A search you change in Kibana is reset whenever this container starts again (an `up` after
+# `down`, a recreate or a restart): save your own under another name.
 set -eu
 
 # The password comes from its compose secret file into a shell variable that is never exported; curl reads it from
@@ -54,3 +55,10 @@ if [ "$status" != 200 ] || ! grep -q '"success":true' /tmp/import.json; then
 fi
 rm -f /tmp/curl-kibana.cfg
 echo "kibana-init: data view logs-surge-* and 3 saved searches in place"
+
+# Stay up, idle, with the import done: the healthcheck (compose.observability.yaml) is `test -f /tmp/imported`, so
+# `docker compose up --wait` also waits for the saved searches, and a second `up --wait` on a running stack finds this
+# container running and healthy (an exited one-shot made it fail on every re-up). /tmp is a tmpfs: a restarted
+# container imports again before it is healthy.
+touch /tmp/imported
+exec sleep 2147483647

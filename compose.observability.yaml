@@ -329,12 +329,24 @@ services:
       # kibana_system's password is set.
       es-obs-init: { condition: service_completed_successfully }
 
-  # Data view logs-surge-* and the saved searches (docker/observability/kibana/init.sh), on every `up`.
+  # Data view logs-surge-* and the saved searches (docker/observability/kibana/init.sh), each time it starts. It then
+  # stays up, idle, and is healthy once the import succeeded: `up --wait` waits for the saved searches, and a second
+  # `up --wait` on a running stack passes (an exited one-shot that nothing depends on failed every re-up). Restarted
+  # like the other long-running containers, so it imports again after a Docker restart (or a failed import).
   kibana-init:
     profiles: [observability]
     image: curlimages/curl:8.23.0@sha256:3fb7e13e5d179a845c97d78204f3f1064d1907037f26a3ebf91710571151fd93
     entrypoint: ["/bin/sh", "/surge/init.sh"]
-    restart: "no"
+    restart: unless-stopped
+    # A small init as PID 1 passes `docker stop`'s SIGTERM on to the idle sleep (PID 1 itself would ignore it).
+    init: true
+    healthcheck:
+      test: ["CMD-SHELL", "test -f /tmp/imported"]
+      interval: 5s
+      timeout: 3s
+      retries: 3
+      # the script waits up to 3 minutes for Kibana's API before it imports
+      start_period: 240s
     cap_drop: [ALL]
     security_opt: ["no-new-privileges:true"]
     read_only: true
