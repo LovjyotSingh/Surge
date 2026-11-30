@@ -17,7 +17,10 @@ import dev.surge.booking.support.RecordedSpans;
 import dev.surge.booking.support.TestData;
 import dev.surge.common.security.InternalTokenSigner;
 import io.micrometer.core.instrument.MeterRegistry;
+import io.micrometer.tracing.exporter.FinishedSpan;
+import io.micrometer.tracing.exporter.SpanExportingPredicate;
 import io.micrometer.tracing.otel.bridge.CompositeSpanExporter;
+import io.micrometer.tracing.otel.bridge.OtelFinishedSpan;
 import io.opentelemetry.api.common.AttributeKey;
 import io.opentelemetry.api.trace.SpanKind;
 import io.opentelemetry.exporter.zipkin.ZipkinSpanExporter;
@@ -25,16 +28,20 @@ import io.opentelemetry.sdk.trace.SdkTracerProvider;
 import io.opentelemetry.sdk.trace.data.SpanData;
 import io.opentelemetry.sdk.trace.export.BatchSpanProcessor;
 import io.opentelemetry.sdk.trace.export.SimpleSpanProcessor;
+import java.util.List;
+import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.TimeUnit;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
+import java.util.stream.Collectors;
 import mockwebserver3.MockResponse;
 import mockwebserver3.MockWebServer;
 import mockwebserver3.RecordedRequest;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.micrometer.tracing.opentelemetry.autoconfigure.SpanExporters;
 import org.springframework.boot.micrometer.tracing.opentelemetry.autoconfigure.SpanProcessors;
@@ -42,6 +49,8 @@ import org.springframework.boot.restclient.autoconfigure.RestClientBuilderConfig
 import org.springframework.boot.zipkin.autoconfigure.ZipkinConnectionDetails;
 import org.springframework.http.MediaType;
 import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.scheduling.config.ScheduledTask;
+import org.springframework.scheduling.config.ScheduledTaskHolder;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.MvcResult;
 import org.springframework.test.web.servlet.ResultActions;
@@ -50,14 +59,17 @@ import org.springframework.web.client.RestClient;
 /**
  * booking-service's traces: a checkout's call to payment-service continues the checkout's trace (W3C
  * {@code traceparent}), the request ID is a span tag and never a metric tag, and a Zipkin that is down (this whole
- * context exports to one, {@link IntegrationTest#ZIPKIN_DOWN}) costs requests nothing.
+ * context exports to one, {@link IntegrationTest#ZIPKIN_DOWN}) costs requests nothing. Framework plumbing stays out:
+ * no Spring Security spans, no trace per scheduled run, and no export of a Redis call with no parent.
  */
 @IntegrationTest
 class TracingTest {
 
     /** version-traceId-parentId-flags, lower-case hex (W3C Trace Context). */
     private static final Pattern TRACEPARENT = Pattern.compile("00-([0-9a-f]{32})-([0-9a-f]{16})-([0-9a-f]{2})");
-    private static final String APPROVED = "{\"approved\":true,\"paymentId\":\"pay_trace\",\"declineReason\":null}";
+    /** Spring Security's span names: "security filterchain before", "secured request", "authorize request"... */
+    private static final Pattern SECURITY_SPAN_NAME = Pattern.compile("(?i)(security|secured|authorize|authenticate)\\b");
+    private static final String APPROVED ="{\"approved\":true,\"paymentId\":\"pay_trace\",\"declineReason\":null}";
 
     @Autowired MockMvc mvc;
     @Autowired TestData testData;
@@ -74,6 +86,10 @@ class TracingTest {
     @Autowired SpanExporters spanExporters;
     @Autowired ZipkinConnectionDetails zipkin;
     @Autowired SdkTracerProvider tracerProvider;
+    /** The @Scheduled tasks as registered (ScheduledAnnotationBeanPostProcessor). */
+    @Autowired ScheduledTaskHolder scheduledTasks;
+    /** What Boot hands its span exporter: a span is exported only if every one accepts it. */
+    @Autowired ObjectProvider<SpanExportingPredicate> exportingPredicates;
 
     private MockWebServer payment;
 
@@ -151,6 +167,60 @@ class TracingTest {
         // as a metric tag it would make one time series per request
         assertThat(meters.find("http.server.requests").timers()).isNotEmpty()
                 .allSatisfy(timer -> assertThat(timer.getId().getTag("request.id")).isNull());
+    }
+
+    /** A Spring Security observation: its span name, or a {@code spring.security.*} tag. */
+    private static boolean isSecuritySpan(SpanData span) {
+        return SECURITY_SPAN_NAME.matcher(span.getName()).lookingAt() || span.getAttributes().asMap().keySet().stream()
+                .anyMatch(key -> key.getKey().startsWith("spring.security."));
+    }
+
+    @Test
+    void anAuthenticatedRequestsTraceHasNoSpringSecuritySpans() throws Exception {
+        String requestId = "rid-nosec-" + UUID.randomUUID();
+        mvc.perform(post("/api/bookings/holds").with(Identity.user("u-trace-3")).header("X-Request-Id", requestId)
+                        .contentType(MediaType.APPLICATION_JSON).content("{\"eventId\":1,\"seatIds\":[5]}"))
+                .andExpect(status().isCreated());
+
+        // the server span ends last: every span of its request (security filters included) has ended by then
+        SpanData server = spans.await("the hold's server span", s -> s.getKind() == SpanKind.SERVER
+                && requestId.equals(s.getAttributes().get(AttributeKey.stringKey("request.id"))));
+        List<SpanData> trace = spans.snapshot().stream().filter(s -> s.getTraceId().equals(server.getTraceId()))
+                .toList();
+        assertThat(trace).as("the hold's spans").isNotEmpty().noneMatch(TracingTest::isSecuritySpan);
+        // the hold's Redis calls are children of the request, and still exported
+        assertThat(trace).filteredOn(TracingTest::isRedis).as("the hold's Redis spans").isNotEmpty()
+                .allMatch(s -> s.getParentSpanContext().isValid()).allMatch(this::exported);
+    }
+
+    private static boolean isRedis(SpanData span) {
+        return "redis".equals(span.getAttributes().get(AttributeKey.stringKey("db.system")));
+    }
+
+    /** What Boot's exporter does with the span: every SpanExportingPredicate bean must accept it. */
+    private boolean exported(SpanData span) {
+        FinishedSpan finished = OtelFinishedSpan.fromOtel(span);
+        return exportingPredicates.orderedStream().allMatch(p -> p.isExportable(finished));
+    }
+
+    @Test
+    void aScheduledRunStartsNoTraceAndItsRedisCallsAreNotExported() {
+        // the real scheduled task: the runnable the scheduler calls, its observation included, run on this thread
+        Runnable sweep = scheduledTasks.getScheduledTasks().stream().map(ScheduledTask::getTask)
+                .filter(task -> task.toString().endsWith("HoldExpirySweeper.scheduledSweep")).findFirst()
+                .orElseThrow().getRunnable();
+        Set<String> before = spans.snapshot().stream().map(SpanData::getSpanId).collect(Collectors.toSet());
+
+        sweep.run();
+
+        SpanData redis = spans.await("the sweep's Redis call", s -> !before.contains(s.getSpanId()) && isRedis(s)
+                && s.getName().startsWith("zrange"));
+        assertThat(redis.getParentSpanContext().isValid()).as("the sweep's Redis call has no parent span").isFalse();
+        assertThat(exported(redis)).as("a Redis call with no parent is exported").isFalse();
+        // the run's own span would have ended on this thread, before run() returned
+        assertThat(spans.snapshot()).filteredOn(s -> !before.contains(s.getSpanId())).as("spans of the run")
+                .noneMatch(s -> s.getName().startsWith("task ")
+                        || s.getAttributes().get(AttributeKey.stringKey("code.function")) != null);
     }
 
     @Test

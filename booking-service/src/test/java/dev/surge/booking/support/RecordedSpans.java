@@ -6,6 +6,7 @@ import io.opentelemetry.sdk.trace.ReadableSpan;
 import io.opentelemetry.sdk.trace.SpanProcessor;
 import io.opentelemetry.sdk.trace.data.SpanData;
 import java.time.Duration;
+import java.util.List;
 import java.util.Optional;
 import java.util.concurrent.LinkedBlockingDeque;
 import java.util.function.Predicate;
@@ -43,6 +44,11 @@ public class RecordedSpans implements SpanProcessor {
     @Override
     public boolean isEndRequired() {
         return true;
+    }
+
+    /** Every span recorded so far, oldest first. */
+    public List<SpanData> snapshot() {
+        return List.copyOf(finished);
     }
 
     /** The first finished span that matches, waiting up to five seconds (a span may end just after its response). */

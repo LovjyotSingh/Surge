@@ -6,3 +6,4 @@ dev.surge.common.security.InternalIdentitySignerAutoConfiguration
 dev.surge.common.security.InternalSecurityAutoConfiguration
 dev.surge.common.logging.LogstashShipping
 dev.surge.common.metrics.HttpServerSloAutoConfiguration
+dev.surge.common.tracing.TraceNoiseAutoConfiguration

@@ -26,6 +26,13 @@
             <artifactId>micrometer-core</artifactId>
             <optional>true</optional>
         </dependency>
+        <!-- TraceNoiseAutoConfiguration's export filter (a SpanExportingPredicate). Optional: a service without
+             Micrometer Tracing never loads that part. -->
+        <dependency>
+            <groupId>io.micrometer</groupId>
+            <artifactId>micrometer-tracing</artifactId>
+            <optional>true</optional>
+        </dependency>
         <!-- Internal identity tokens (dev.surge.common.security): signing and verifying need only Nimbus, so every
              module that depends on common (the reactive gateway included) gets no Spring Security from it. -->
         <dependency>
