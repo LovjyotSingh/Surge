@@ -39,7 +39,9 @@
 #             everything; with a lost .env, only .env (its defaults); with one file deleted, only that file (and the
 #             Redis ACL or RabbitMQ definitions that depend on it). With a .env from before S10 (passwords in .env), it
 #             moves each password into its file, unchanged, and drops the password lines from .env, so a running stack
-#             keeps its credentials.
+#             keeps its credentials. An EMPTY directory where a secret file belongs (Docker makes one when compose
+#             mounts a secret that does not exist yet) is removed and the file written; any other directory there stops
+#             the script before it writes anything.
 #   --force   Replaces every generated password and the keys, and renders the ACLs and definitions again. It keeps
 #             the provider secrets above and every line of .env it does not manage (MAIL_*, S3_*, PUBLIC_BASE_URL,
 #             SURGE_SERVER_NAME, ...), and keeps EUREKA_USER, CONFIG_USER and SURGE_ADMIN_EMAIL. What a new value does
@@ -206,6 +208,21 @@ fi
 umask 077
 mkdir -p -- "$secrets"
 chmod 700 "$secrets" || true
+
+# Docker creates a missing bind-mount source as an empty DIRECTORY, so a `docker compose up` before this script ran
+# (or after a secret file was deleted) leaves directories where secret files belong: the password checks below would
+# take one for an existing secret and keep it, and writing a key or ACL over one fails. An empty one is removed, and
+# its file is then written like any missing one. A directory with something in it is never touched: the script stops,
+# with nothing written.
+for name in $passwords redis-users.acl redis-edge-users.acl rabbitmq-definitions.json internal-jwks.json jwt.jwk; do
+    [ -d "$secrets/$name" ] || continue
+    rmdir -- "$secrets/$name" 2> /dev/null || {
+        echo "docker/secrets/$name is a directory that is not empty, not a secret file: remove it and run this" \
+             "again. Nothing was written." >&2
+        exit 1
+    }
+    echo "docker/secrets/$name was an empty directory (Docker makes one for a missing secret file); removed it."
+done
 
 if [ "$force" -ne 1 ] && [ -f "$env_file" ] && grep -q '^MYSQL_ROOT_PASSWORD=' "$env_file"; then
     # A .env from before S10: move each password into its file, unchanged, so the running stack keeps working.
