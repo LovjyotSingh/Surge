@@ -974,7 +974,7 @@ In a cluster, all keys used by one script must live in the same hash slot. Surge
 
 How a service image is built (one Dockerfile for all eight, `docker build --build-arg MODULE=auth-service --build-arg PORT=8082 ...`):
 
-1. **Build stage** on `eclipse-temurin:25-jdk` (pinned by digest): runs `./mvnw -pl $MODULE -am package -DskipTests`. A BuildKit cache mount keeps the Maven repository between builds, shared by all eight builds.
+1. **Build stage** on the official `maven:3.9.16-eclipse-temurin-25-noble` image (pinned by digest; the same Maven version the wrapper pins): runs `mvn -pl $MODULE -am package -DskipTests`. Maven is already in the image, so a build needs nothing from Ubuntu's package archive (an archive outage once failed every Java image build when the stage still installed `unzip` with apt for the wrapper). A BuildKit cache mount keeps the Maven repository between builds, shared by all eight builds.
 2. It splits the jar into layers with `java -Djarmode=tools -jar app.jar extract --layers --launcher`: `dependencies`, `spring-boot-loader`, `snapshot-dependencies`, `application`.
 3. **Run stage** on `eclipse-temurin:25-jre` (no compiler, smaller): copies the layers in that order, runs as user `surge` (uid 10001), and starts `JarLauncher`. The health check opens a TCP connection with bash's `/dev/tcp` (the JRE image has no `curl`) and expects `"status":"UP"` from `/actuator/health`.
 

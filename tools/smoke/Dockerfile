@@ -1,17 +1,13 @@
 # syntax=docker/dockerfile:1
 # Build context: repo root. Base images pinned by digest, like docker/service.Dockerfile (Dependabot bumps both).
-FROM eclipse-temurin:25.0.5_8-jdk-noble@sha256:80f67fb3d6f76e2d817d98a4cc2a9cf05f054d4e6adc5e2144bde671d722e63f AS build
+# Build stage: the official Maven image (Maven 3.9.16, the version .mvn/wrapper/maven-wrapper.properties pins, on
+# Temurin 25). Maven is already installed, so the build downloads nothing from Ubuntu's archive or the wrapper's
+# mirror (an Ubuntu archive outage once failed every Java image build on apt-get).
+FROM maven:3.9.16-eclipse-temurin-25-noble@sha256:93b8a14ea2f412782e4e842651273b4d903e35cc496284f178fbbe2d67d00976 AS build
 WORKDIR /src
-ENV MAVEN_USER_HOME=/opt/maven-wrapper
-# unzip: without it the wrapper silently fetches the .tar.gz, which fails the zip SHA-256 pinned in
-# .mvn/wrapper/maven-wrapper.properties. Build stage only; the runtime image does not get it.
-RUN apt-get update && apt-get install -y --no-install-recommends unzip && rm -rf /var/lib/apt/lists/*
-COPY .mvn .mvn
-COPY mvnw ./
-RUN ./mvnw -B -q --version
 COPY . .
 RUN --mount=type=cache,id=surge-m2-repository,target=/root/.m2/repository,sharing=shared \
-    ./mvnw -B -q -DskipTests \
+    mvn -B -q -DskipTests \
         -Daether.syncContext.named.factory=file-lock -Daether.syncContext.named.nameMapper=file-gav \
         -pl tools/smoke -am package \
     && cp tools/smoke/target/smoke.jar /tmp/smoke.jar
