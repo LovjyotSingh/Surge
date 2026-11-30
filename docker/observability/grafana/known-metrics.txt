@@ -9,7 +9,7 @@ checkout_latency_seconds_sum
 seats_oversold
 outbox_backlog
 # Spring MVC / gateway (all scraped services)
-http_server_requests_seconds_bucket
+http_server_requests_seconds_bucket  # SLO buckets from common's HttpServerSloBuckets MeterFilter (not percentiles-histogram)
 http_server_requests_seconds_count
 http_server_requests_seconds_sum
 # JVM, HikariCP, Kafka (Micrometer)

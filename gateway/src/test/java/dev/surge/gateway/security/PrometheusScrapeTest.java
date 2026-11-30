@@ -59,6 +59,15 @@ class PrometheusScrapeTest extends GatewayTestBase {
     }
 
     @Test
+    void requestsAreExportedAsSloBuckets() {
+        // the Grafana p95 panel reads http_server_requests_seconds_bucket: common's HttpServerSloBuckets exports it
+        client.get().uri("/actuator/health").exchange();
+        String body = client.get().uri("/actuator/prometheus").header(HttpHeaders.AUTHORIZATION, scrape())
+                .exchange().expectStatus().isOk().expectBody(String.class).returnResult().getResponseBody();
+        assertThat(body).contains("http_server_requests_seconds_bucket{").contains("le=\"0.25\"");
+    }
+
+    @Test
     void scrapeUserIsForbiddenOnOtherActuatorPaths() {
         client.get().uri("/actuator/env").header(HttpHeaders.AUTHORIZATION, scrape()).exchange()
                 .expectStatus().isForbidden().expectBody().jsonPath("$.requestId").isNotEmpty();

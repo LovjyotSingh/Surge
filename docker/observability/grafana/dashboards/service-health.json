@@ -120,8 +120,8 @@
     {
       "id": 3,
       "type": "timeseries",
-      "title": "p95 latency per service",
-      "description": "From http_server_requests_seconds_bucket.",
+      "title": "p95 latency per service (interpolated from SLO buckets)",
+      "description": "Estimated from the SLO buckets 50 ms to 10 s of http_server_requests_seconds_bucket (common HttpServerSloBuckets), so values are interpolated between bucket bounds and capped at 10 s.",
       "datasource": {
         "type": "prometheus",
         "uid": "prometheus"

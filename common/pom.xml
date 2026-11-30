@@ -20,6 +20,12 @@
             <groupId>org.springframework.boot</groupId>
             <artifactId>spring-boot-starter-json</artifactId>
         </dependency>
+        <!-- HttpServerSloBuckets (a MeterFilter); every service has Micrometer through its own actuator. -->
+        <dependency>
+            <groupId>io.micrometer</groupId>
+            <artifactId>micrometer-core</artifactId>
+            <optional>true</optional>
+        </dependency>
         <!-- Internal identity tokens (dev.surge.common.security): signing and verifying need only Nimbus, so every
              module that depends on common (the reactive gateway included) gets no Spring Security from it. -->
         <dependency>

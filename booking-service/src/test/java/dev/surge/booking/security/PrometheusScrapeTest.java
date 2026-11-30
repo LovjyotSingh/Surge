@@ -67,6 +67,15 @@ class PrometheusScrapeTest {
     }
 
     @Test
+    void requestsAreExportedAsSloBuckets() throws Exception {
+        // the Grafana p95 panel reads http_server_requests_seconds_bucket: common's HttpServerSloBuckets exports it
+        mvc.perform(get("/api/bookings/events")); // any request is timed, even a refused one
+        mvc.perform(get("/actuator/prometheus").header(HttpHeaders.AUTHORIZATION, scrape()))
+                .andExpect(content().string(org.hamcrest.Matchers.containsString("http_server_requests_seconds_bucket{")))
+                .andExpect(content().string(org.hamcrest.Matchers.containsString("le=\"0.25\"")));
+    }
+
+    @Test
     void scrapeUserIsForbiddenOnOtherActuatorPaths() throws Exception {
         mvc.perform(get("/actuator/env").header(HttpHeaders.AUTHORIZATION, scrape()))
                 .andExpect(status().isForbidden()).andExpect(jsonPath("$.requestId").isNotEmpty());
