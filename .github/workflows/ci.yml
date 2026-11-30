@@ -63,6 +63,13 @@ jobs:
       - name: Build
         run: npm run build
 
+      # The Grafana dashboards: valid JSON, only provisioned data source uids, only known metric names.
+      - name: Check the Grafana dashboards
+        working-directory: .
+        run: |
+          node --test scripts/check-dashboards.test.mjs
+          node scripts/check-dashboards.mjs
+
   # Every image Compose builds from this repository's Dockerfiles, built the same way and scanned by Trivy from the
   # local daemon, so the scan covers exactly what is deployed (SEC-17, SEC-28). Fails on a HIGH or CRITICAL
   # vulnerability that has a fix. The third-party images Compose runs as published (MySQL, Redis, Kafka, RabbitMQ,

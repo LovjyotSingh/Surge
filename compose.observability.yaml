@@ -207,6 +207,9 @@ services:
       # One mount per provisioning kind, over the image's empty directories (mounting all of provisioning/ would hide
       # them, and Grafana logs an error for each kind whose directory is missing).
       - ./docker/observability/grafana/provisioning/datasources:/etc/grafana/provisioning/datasources:ro
+      # The dashboards provider, and the JSON files it reads (its path in dashboards.yml).
+      - ./docker/observability/grafana/provisioning/dashboards:/etc/grafana/provisioning/dashboards:ro
+      - ./docker/observability/grafana/dashboards:/var/lib/grafana-dashboards:ro
       # Grafana's database (users, preferences); data sources come from the files above.
       - grafana-data:/var/lib/grafana
     ports: ["127.0.0.1:3000:3000"]

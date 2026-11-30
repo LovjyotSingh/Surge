@@ -1,0 +1,14 @@
+# Grafana's dashboards (compose.observability.yaml): the JSON files in /var/lib/grafana-dashboards, provisioned
+# read-only (not editable in the UI, not deletable). They use only the data source uids of datasources.yml;
+# scripts/check-dashboards.mjs checks that in CI.
+apiVersion: 1
+
+providers:
+  - name: surge
+    orgId: 1
+    type: file
+    disableDeletion: true
+    allowUiUpdates: false
+    updateIntervalSeconds: 30
+    options:
+      path: /var/lib/grafana-dashboards
