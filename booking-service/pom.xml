@@ -99,15 +99,6 @@
         <dependency>
             <groupId>io.opentelemetry</groupId>
             <artifactId>opentelemetry-exporter-zipkin</artifactId>
-            <exclusions>
-                <!-- Boot sends the spans with its own JDK HttpClient sender (spring-boot-zipkin). The exporter's
-                     default OkHttp 4 sender is never used, and its okhttp3 classes would clash with OkHttp 5
-                     (MockWebServer in the tests). -->
-                <exclusion>
-                    <groupId>io.zipkin.reporter2</groupId>
-                    <artifactId>zipkin-sender-okhttp3</artifactId>
-                </exclusion>
-            </exclusions>
         </dependency>
 
         <dependency>
