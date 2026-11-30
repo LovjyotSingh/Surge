@@ -34,7 +34,7 @@
       "id": 1,
       "type": "timeseries",
       "title": "Holds per second",
-      "description": "Seat holds created, all booking instances. booking registers the counter as holds_created_total; Prometheus exports it as holds_total (the client drops a _created suffix, which OpenMetrics reserves).",
+      "description": "Seat holds placed, all booking instances (holds_placed_total).",
       "datasource": {
         "type": "prometheus",
         "uid": "prometheus"
@@ -51,7 +51,7 @@
             "type": "prometheus",
             "uid": "prometheus"
           },
-          "expr": "sum(rate(holds_total[$__rate_interval]))",
+          "expr": "sum(rate(holds_placed_total[$__rate_interval]))",
           "legendFormat": "holds/s",
           "refId": "A"
         }

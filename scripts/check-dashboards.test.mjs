@@ -28,26 +28,26 @@ test("two metrics in a ratio, bare selectors, numbers and keywords", () => {
   assert.deepEqual(extractMetrics("outbox_backlog * 1e3"), ["outbox_backlog"]);
 });
 
-const known = loadList("# comment\nholds_created_total\n");
+const known = loadList("# comment\nholds_placed_total\n");
 const uids = new Set(["prometheus"]);
 const dash = (expr, uid = "prometheus") => ({
   panels: [{ datasource: { type: "prometheus", uid }, targets: [{ datasource: { uid }, expr }] }],
 });
 
 test("a known metric passes", () => {
-  assert.deepEqual(checkDashboard(dash("sum(rate(holds_created_total[1m]))"), known, uids), []);
+  assert.deepEqual(checkDashboard(dash("sum(rate(holds_placed_total[1m]))"), known, uids), []);
 });
 
 test("an unknown metric fails", () => {
-  const problems = checkDashboard(dash("rate(holds_created_totl[1m])"), known, uids);
+  const problems = checkDashboard(dash("rate(holds_placed_totl[1m])"), known, uids);
   assert.equal(problems.length, 1);
-  assert.match(problems[0], /unknown metric holds_created_totl/);
+  assert.match(problems[0], /unknown metric holds_placed_totl/);
 });
 
 test("a label name is not taken for an unknown metric", () => {
-  assert.deepEqual(checkDashboard(dash('sum by (reason) (rate(holds_created_total{reason="x"}[1m]))'), known, uids), []);
+  assert.deepEqual(checkDashboard(dash('sum by (reason) (rate(holds_placed_total{reason="x"}[1m]))'), known, uids), []);
 });
 
 test("an unprovisioned data source uid fails", () => {
-  assert.ok(checkDashboard(dash("holds_created_total", "other"), known, uids).length > 0);
+  assert.ok(checkDashboard(dash("holds_placed_total", "other"), known, uids).length > 0);
 });

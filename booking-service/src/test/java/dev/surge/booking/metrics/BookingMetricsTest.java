@@ -30,7 +30,7 @@ import org.springframework.test.web.servlet.ResultActions;
 @IntegrationTest
 class BookingMetricsTest {
 
-    private static final Set<String> OWN = Set.of("holds_created_total", "holds_conflict_total",
+    private static final Set<String> OWN = Set.of("holds_placed_total", "holds_conflict_total",
             "orders_confirmed_total", "checkout_latency", "seats_oversold");
 
     @Autowired MockMvc mvc;
@@ -61,20 +61,20 @@ class BookingMetricsTest {
     }
 
     @Test
-    void aSuccessfulHoldCountsOneCreated() throws Exception {
-        double before = count("holds_created_total");
+    void aSuccessfulHoldCountsOnePlaced() throws Exception {
+        double before = count("holds_placed_total");
         hold("u1", "[1]").andExpect(status().isCreated());
-        assertThat(count("holds_created_total") - before).isEqualTo(1);
+        assertThat(count("holds_placed_total") - before).isEqualTo(1);
     }
 
     @Test
     void aTakenSeatCountsOneConflictWithReasonSeatTaken() throws Exception {
         hold("u1", "[1,2]").andExpect(status().isCreated());
         double before = count("holds_conflict_total", "reason", "seat-taken");
-        double created = count("holds_created_total");
+        double placed = count("holds_placed_total");
         hold("u2", "[2,3]").andExpect(status().isConflict());
         assertThat(count("holds_conflict_total", "reason", "seat-taken") - before).isEqualTo(1);
-        assertThat(count("holds_created_total")).isEqualTo(created);
+        assertThat(count("holds_placed_total")).isEqualTo(placed);
     }
 
     @Test
@@ -147,5 +147,23 @@ class BookingMetricsTest {
                 .andExpect(status().isOk()).andReturn().getResponse().getContentAsString();
         assertThat(body).contains("jvm_threads_virtual");
         assertThat(body).contains("resilience4j_circuitbreaker_state");
+    }
+
+    /**
+     * The names the dashboards and alerts query, read from the real scrape. The Prometheus client rewrites some
+     * suffixes on export (a counter registered as {@code holds_created_total} came out as {@code holds_total}), so a
+     * registry name alone proves nothing about what Prometheus stores.
+     */
+    @Test
+    void ownMetersAreExportedUnderTheNamesTheDashboardsQuery() throws Exception {
+        hold("u1", "[1]").andExpect(status().isCreated());
+        String auth = "Basic " + Base64.getEncoder().encodeToString(
+                ("prometheus:" + IntegrationTest.METRICS_PASSWORD).getBytes(StandardCharsets.UTF_8));
+        String body = mvc.perform(get("/actuator/prometheus").header(HttpHeaders.AUTHORIZATION, auth))
+                .andExpect(status().isOk()).andReturn().getResponse().getContentAsString();
+        List<String> exported = body.lines().filter(l -> !l.isBlank() && !l.startsWith("#"))
+                .map(l -> l.split("[{ ]", 2)[0]).distinct().toList();
+        assertThat(exported).contains("holds_placed_total", "holds_conflict_total", "orders_confirmed_total",
+                "checkout_latency_seconds_bucket", "seats_oversold", "outbox_backlog");
     }
 }

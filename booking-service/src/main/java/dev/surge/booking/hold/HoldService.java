@@ -83,7 +83,7 @@ public class HoldService {
         return switch (store.tryHold(userId, eventId, lines, ttl, maxActiveHolds)) {
             case HoldResult.Held h -> {
                 publisher.publish(eventId, seatIds, SeatState.HELD);
-                metrics.holdCreated();
+                metrics.holdPlaced();
                 BigDecimal total = lines.stream().map(HoldLine::priceInr).reduce(BigDecimal.ZERO, BigDecimal::add)
                         .setScale(2);
                 yield new HoldResponse(h.holdId(), eventId, seatIds, h.expiresAt(), total, lines);

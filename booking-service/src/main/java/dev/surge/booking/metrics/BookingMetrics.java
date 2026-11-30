@@ -30,7 +30,7 @@ public class BookingMetrics {
 
     private final MeterRegistry registry;
     private final JdbcTemplate jdbc;
-    private final Counter holdsCreated;
+    private final Counter holdsPlaced;
     private final Counter ordersConfirmed;
     private final Map<String, Counter> conflicts = new ConcurrentHashMap<>();
     private final Map<String, Timer> checkouts = new ConcurrentHashMap<>();
@@ -39,7 +39,7 @@ public class BookingMetrics {
     public BookingMetrics(MeterRegistry registry, JdbcTemplate jdbc) {
         this.registry = registry;
         this.jdbc = jdbc;
-        this.holdsCreated = Counter.builder("holds_created_total").description("Seat holds created")
+        this.holdsPlaced = Counter.builder("holds_placed_total").description("Seat holds placed")
                 .register(registry);
         this.ordersConfirmed = Counter.builder("orders_confirmed_total").description("Orders confirmed (not replays)")
                 .register(registry);
@@ -51,8 +51,8 @@ public class BookingMetrics {
                 .register(registry);
     }
 
-    public void holdCreated() {
-        holdsCreated.increment();
+    public void holdPlaced() {
+        holdsPlaced.increment();
     }
 
     /** {@code reason} is a conflict problem slug of the hold path; anything else is counted as {@code other}. */
