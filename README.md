@@ -335,15 +335,4 @@ On Windows PowerShell use `.\mvnw.cmd -B verify`. You need JDK 25 and Node 24 fo
 | [compose.yaml](compose.yaml), [compose.dev.yaml](compose.dev.yaml), [compose.observability.yaml](compose.observability.yaml), [compose.loadtest.yaml](compose.loadtest.yaml), [compose.prod.yaml](compose.prod.yaml), [compose.tls-local.yaml](compose.tls-local.yaml) | The platform, the local development overlay, the observability overlay, the load-test overlay, the production overlay, the local TLS try-out |
 | [docs/DEPLOY.md](docs/DEPLOY.md) | Runbook for one internet-facing VM |
 | [docs/DESIGN.md](docs/DESIGN.md) | The design for all phases: what is built and what is planned |
-| [LEARN.md](LEARN.md), [SECURITY.md](SECURITY.md) | The learning guide; the security design and reporting |
-
-## Roadmap: planned, not built yet
-
-Phases 1, 2 and 3 are built. The phases below are designed in [docs/DESIGN.md](docs/DESIGN.md) but **not built yet**.
-
-| Phase | Planned scope |
-|---|---|
-| 4. AI | AI customer assistant, AI on-call agent that diagnoses incidents, RAG over runbooks, an MCP server |
-| 5. Delivery | Kubernetes manifests for a local kind cluster, Jenkins pipeline, AWS EC2/S3 deployment guide, recorded demo |
-
-Phase 3's alerts are emailed to Mailpit for now. Phase 4's `ai-service` is planned to receive them from Alertmanager instead and write the incident report.
+| [LEARN.md](LEARN.md), [SECURITY.md](SECURITY.md) | The learning guide: the security design and reporting |
