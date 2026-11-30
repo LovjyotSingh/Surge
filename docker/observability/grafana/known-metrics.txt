@@ -1,6 +1,6 @@
 # Metric names the dashboards may use (scripts/check-dashboards.mjs fails on any other). One per line.
 # Surge (booking-service, outbox)
-holds_created_total
+holds_total  # booking's holds_created_total counter: the Prometheus client drops the _created suffix (reserved by OpenMetrics)
 holds_conflict_total
 orders_confirmed_total
 checkout_latency_seconds_bucket
