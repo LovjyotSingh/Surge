@@ -3,15 +3,24 @@ package dev.surge.common.security;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
+import java.util.List;
 import org.springframework.core.env.Environment;
+import org.springframework.security.authentication.BadCredentialsException;
+import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
+import org.springframework.security.core.Authentication;
+import org.springframework.security.core.authority.SimpleGrantedAuthority;
 
 /**
- * The single identity allowed to read {@code /actuator/prometheus} (HTTP Basic): user {@code surge.metrics.user} (env
+ * The single identity allowed to read {@value #PATH} (HTTP Basic): user {@code surge.metrics.user} (env
  * {@code SURGE_METRICS_USER}, default {@value #DEFAULT_USER}) and password {@code surge.metrics.password} (env
  * {@code METRICS_PASSWORD}, a secret file). With no password configured it matches nothing, so the endpoint stays
  * denied to everyone. In {@code SURGE_ENV=prod} a configured password shorter than {@value #MIN_PASSWORD_LENGTH}
  * characters refuses startup; the message names the variable, never a value. It authenticates only; the authority it earns
  * ({@value #AUTHORITY}) is accepted on that one path and no other.
+ *
+ * <p>The one definition of the scrape user for both security chains, the servlet one in {@code common}
+ * ({@code InternalSecurityAutoConfiguration}) and the gateway's reactive one: the path, the HTTP Basic challenge a
+ * missing or wrong credential gets on it, and {@link #authenticate}.
  */
 public final class MetricsScrapeUser {
 
@@ -21,6 +30,10 @@ public final class MetricsScrapeUser {
      */
     public static final String AUTHORITY = "metrics:scrape";
     public static final String DEFAULT_USER = "prometheus";
+    /** The one path the scrape user may read, and the only one whose 401 challenges for HTTP Basic. */
+    public static final String PATH = "/actuator/prometheus";
+    /** The {@code WWW-Authenticate} value of a 401 on {@link #PATH}. */
+    public static final String CHALLENGE = "Basic realm=\"metrics\"";
     static final int MIN_PASSWORD_LENGTH = 24;
 
     private final byte[] userDigest;
@@ -55,6 +68,19 @@ public final class MetricsScrapeUser {
         boolean userOk = MessageDigest.isEqual(userDigest, sha256(user == null ? "" : user));
         boolean passwordOk = MessageDigest.isEqual(passwordDigest, sha256(password == null ? "" : password));
         return userOk & passwordOk;
+    }
+
+    /**
+     * The HTTP Basic {@code name} and {@code password} of a request, checked with {@link #matches}: the scrape user earns
+     * an authenticated token with the {@value #AUTHORITY} authority and nothing else (no identity, no role, no
+     * credentials kept). Anything else is a {@link BadCredentialsException}, which the chain turns into a 401.
+     */
+    public Authentication authenticate(String name, String password) {
+        if (!matches(name, password)) {
+            throw new BadCredentialsException("Bad credentials");
+        }
+        return UsernamePasswordAuthenticationToken.authenticated(name, null,
+                List.of(new SimpleGrantedAuthority(AUTHORITY)));
     }
 
     private static byte[] sha256(String value) {

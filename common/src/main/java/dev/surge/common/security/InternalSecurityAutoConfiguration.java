@@ -2,7 +2,7 @@ package dev.surge.common.security;
 
 import jakarta.servlet.DispatcherType;
 import jakarta.servlet.http.HttpServletRequest;
-import java.util.List;
+import java.util.Objects;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.boot.autoconfigure.AutoConfiguration;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnClass;
@@ -19,7 +19,6 @@ import org.springframework.security.config.annotation.web.builders.HttpSecurity;
 import org.springframework.security.config.annotation.web.configuration.EnableWebSecurity;
 import org.springframework.security.config.annotation.web.configurers.AbstractHttpConfigurer;
 import org.springframework.security.config.http.SessionCreationPolicy;
-import org.springframework.security.core.authority.SimpleGrantedAuthority;
 import org.springframework.security.oauth2.jwt.JwtDecoder;
 import org.springframework.security.oauth2.server.resource.web.BearerTokenResolver;
 import org.springframework.security.oauth2.server.resource.web.authentication.BearerTokenAuthenticationFilter;
@@ -108,7 +107,7 @@ public class InternalSecurityAutoConfiguration {
                 .authorizeHttpRequests(rules -> {
                     rules.dispatcherTypeMatchers(DispatcherType.ERROR).permitAll();
                     rules.requestMatchers("/actuator/health", "/actuator/health/**").permitAll();
-                    rules.requestMatchers("/actuator/prometheus").hasAuthority(MetricsScrapeUser.AUTHORITY);
+                    rules.requestMatchers(MetricsScrapeUser.PATH).hasAuthority(MetricsScrapeUser.AUTHORITY);
                     // info and anything else exposed: no caller, the scrape user included
                     rules.requestMatchers("/actuator", "/actuator/**").denyAll();
                     accessRules.orderedStream().forEach(r -> r.configure(rules));
@@ -132,14 +131,10 @@ public class InternalSecurityAutoConfiguration {
 
         private static AuthenticationManager authenticationManager(MetricsScrapeUser scrapeUser) {
             return authentication -> {
-                Object credentials = authentication.getCredentials();
-                if (!(authentication instanceof UsernamePasswordAuthenticationToken)
-                        || !scrapeUser.matches(authentication.getName(),
-                                credentials == null ? null : credentials.toString())) {
+                if (!(authentication instanceof UsernamePasswordAuthenticationToken basic)) {
                     throw new BadCredentialsException("Bad credentials");
                 }
-                return UsernamePasswordAuthenticationToken.authenticated(authentication.getName(), null,
-                        List.of(new SimpleGrantedAuthority(MetricsScrapeUser.AUTHORITY)));
+                return scrapeUser.authenticate(basic.getName(), Objects.toString(basic.getCredentials(), null));
             };
         }
 

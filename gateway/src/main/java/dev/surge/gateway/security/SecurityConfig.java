@@ -6,6 +6,7 @@ import dev.surge.gateway.error.SecurityProblemHandlers;
 import java.time.Clock;
 import java.time.Duration;
 import java.util.List;
+import java.util.Objects;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.beans.factory.annotation.Value;
@@ -102,7 +103,7 @@ class SecurityConfig {
                 .exceptionHandling(ex -> ex.authenticationEntryPoint(problems).accessDeniedHandler(problems))
                 .authorizeExchange(auth -> auth
                         .pathMatchers("/actuator/health", "/actuator/health/**").permitAll()
-                        .pathMatchers("/actuator/prometheus").hasAuthority(MetricsScrapeUser.AUTHORITY)
+                        .pathMatchers(MetricsScrapeUser.PATH).hasAuthority(MetricsScrapeUser.AUTHORITY)
                         // every other actuator path falls to anyExchange().denyAll(), the scrape user included
                         .pathMatchers("/api/*/admin", "/api/*/admin/**").hasRole("ADMIN")
                         .pathMatchers("/api/payments", "/api/payments/**").denyAll()
@@ -134,14 +135,11 @@ class SecurityConfig {
      */
     static AuthenticationWebFilter scrapeBasicFilter(MetricsScrapeUser scrapeUser, SecurityProblemHandlers problems) {
         ReactiveAuthenticationManager manager = authentication -> {
-            Object credentials = authentication.getCredentials();
-            if (!(authentication instanceof UsernamePasswordAuthenticationToken)
-                    || !scrapeUser.matches(authentication.getName(),
-                            credentials == null ? null : credentials.toString())) {
+            if (!(authentication instanceof UsernamePasswordAuthenticationToken basic)) {
                 return Mono.error(new BadCredentialsException("Bad credentials"));
             }
-            return Mono.just(UsernamePasswordAuthenticationToken.authenticated(authentication.getName(), null,
-                    List.of(new SimpleGrantedAuthority(MetricsScrapeUser.AUTHORITY))));
+            return Mono.fromCallable(() -> scrapeUser.authenticate(basic.getName(),
+                    Objects.toString(basic.getCredentials(), null)));
         };
         AuthenticationWebFilter filter = new AuthenticationWebFilter(manager);
         filter.setServerAuthenticationConverter(new ServerHttpBasicAuthenticationConverter());

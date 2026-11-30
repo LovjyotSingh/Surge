@@ -108,7 +108,9 @@ class PrometheusScrapeTest {
                 .andExpect(result -> org.assertj.core.api.Assertions
                         .assertThat(result.getResponse().getHeader(HttpHeaders.WWW_AUTHENTICATE)).isNull());
         mvc.perform(get("/actuator/info")).andExpect(status().isUnauthorized())
-                .andExpect(jsonPath("$.detail").value("A valid internal identity token is required"));
+                .andExpect(jsonPath("$.detail").value("A valid internal identity token is required"))
+                .andExpect(result -> org.assertj.core.api.Assertions
+                        .assertThat(result.getResponse().getHeader(HttpHeaders.WWW_AUTHENTICATE)).isNull());
     }
 
     @Test

@@ -25,23 +25,21 @@ import tools.jackson.databind.json.JsonMapper;
  * ({@code type}, {@code title}, {@code status}, {@code detail}, {@code instance}, {@code requestId}):
  * <ul>
  *   <li>no token, or a token that fails verification: 401 {@code unauthorized};</li>
+ *   <li>on {@value MetricsScrapeUser#PATH}, no scrape credential or a wrong one: 401 {@code unauthorized} with the
+ *       HTTP Basic challenge {@link MetricsScrapeUser#CHALLENGE} (that path only: no other 401 asks for Basic);</li>
  *   <li>a valid anonymous token (no user) on a rule that needs more: 401 {@code missing-user};</li>
- *   <li>a valid identity that a rule refuses: 403 {@code forbidden}.</li>
+ *   <li>a valid identity that a rule refuses, or the scrape user on any path but its own: 403 {@code forbidden}.</li>
  * </ul>
  */
 public final class InternalSecurityProblemHandlers implements AuthenticationEntryPoint, AccessDeniedHandler {
 
     private static final JsonMapper JSON = JsonMapper.builder().build();
 
-    /** The one path with its own credential: a missing or wrong one is challenged for HTTP Basic. */
-    static final String SCRAPE_PATH = "/actuator/prometheus";
-    static final String SCRAPE_CHALLENGE = "Basic realm=\"metrics\"";
-
     @Override
     public void commence(HttpServletRequest request, HttpServletResponse response, AuthenticationException e)
             throws IOException {
-        if (SCRAPE_PATH.equals(request.getRequestURI())) {
-            response.setHeader(HttpHeaders.WWW_AUTHENTICATE, SCRAPE_CHALLENGE);
+        if (MetricsScrapeUser.PATH.equals(request.getRequestURI())) {
+            response.setHeader(HttpHeaders.WWW_AUTHENTICATE, MetricsScrapeUser.CHALLENGE);
             write(request, response, Problems.of(HttpStatus.UNAUTHORIZED, "unauthorized", "Unauthorized",
                     "Valid scrape credentials are required"));
             return;

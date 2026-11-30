@@ -1,5 +1,6 @@
 package dev.surge.gateway.error;
 
+import dev.surge.common.security.MetricsScrapeUser;
 import java.util.Map;
 import org.springframework.http.HttpStatus;
 import org.springframework.security.access.AccessDeniedException;
@@ -22,10 +23,10 @@ public class SecurityProblemHandlers implements ServerAuthenticationEntryPoint, 
 
     @Override
     public Mono<Void> commence(ServerWebExchange exchange, AuthenticationException ex) {
-        if ("/actuator/prometheus".equals(exchange.getRequest().getPath().value())) {
+        if (MetricsScrapeUser.PATH.equals(exchange.getRequest().getPath().value())) {
             // the scrape user's own credential: challenge for HTTP Basic, not Bearer
             return problems.write(exchange, HttpStatus.UNAUTHORIZED, "unauthorized", "Unauthorized",
-                    "Valid scrape credentials are required", Map.of("WWW-Authenticate", "Basic realm=\"metrics\""));
+                    "Valid scrape credentials are required", Map.of("WWW-Authenticate", MetricsScrapeUser.CHALLENGE));
         }
         return problems.write(exchange, HttpStatus.UNAUTHORIZED, "unauthorized", "Unauthorized",
                 "A valid bearer token is required", Map.of("WWW-Authenticate", "Bearer"));

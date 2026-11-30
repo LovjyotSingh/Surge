@@ -6,6 +6,9 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import org.junit.jupiter.api.Test;
 import org.springframework.mock.env.MockEnvironment;
+import org.springframework.security.authentication.BadCredentialsException;
+import org.springframework.security.core.Authentication;
+import org.springframework.security.core.GrantedAuthority;
 
 /** The one credential Prometheus scrapes with: constant-time compare, nothing configured matches nothing. */
 class MetricsScrapeUserTest {
@@ -36,6 +39,34 @@ class MetricsScrapeUserTest {
         assertThat(user.matches("prometheus", null)).isFalse();
         assertThat(user.matches("someone-else", PASSWORD)).isFalse();
         assertThat(user.matches(null, PASSWORD)).isFalse();
+    }
+
+    @Test
+    void authenticateGrantsTheScrapeAuthorityOnlyAndKeepsNoCredential() {
+        Authentication scrape = MetricsScrapeUser.from(env(PASSWORD)).authenticate("prometheus", PASSWORD);
+        assertThat(scrape.isAuthenticated()).isTrue();
+        assertThat(scrape.getName()).isEqualTo("prometheus");
+        assertThat(scrape.getCredentials()).isNull();
+        assertThat(scrape.getAuthorities()).extracting(GrantedAuthority::getAuthority)
+                .containsExactly(MetricsScrapeUser.AUTHORITY);
+    }
+
+    @Test
+    void authenticateRefusesAnythingElse() {
+        MetricsScrapeUser user = MetricsScrapeUser.from(env(PASSWORD));
+        assertThatThrownBy(() -> user.authenticate("prometheus", PASSWORD + "x"))
+                .isInstanceOf(BadCredentialsException.class).hasMessageNotContaining(PASSWORD);
+        assertThatThrownBy(() -> user.authenticate("someone-else", PASSWORD)).isInstanceOf(BadCredentialsException.class);
+        assertThatThrownBy(() -> user.authenticate(null, null)).isInstanceOf(BadCredentialsException.class);
+        assertThatThrownBy(() -> MetricsScrapeUser.from(env(null)).authenticate("prometheus", ""))
+                .isInstanceOf(BadCredentialsException.class);
+    }
+
+    @Test
+    void thePathAndItsChallengeAreDefinedHereOnce() {
+        // both security chains (common's servlet one, the gateway's reactive one) and both problem handlers use these
+        assertThat(MetricsScrapeUser.PATH).isEqualTo("/actuator/prometheus");
+        assertThat(MetricsScrapeUser.CHALLENGE).isEqualTo("Basic realm=\"metrics\"");
     }
 
     @Test
