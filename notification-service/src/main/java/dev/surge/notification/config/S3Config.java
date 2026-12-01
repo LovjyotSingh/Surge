@@ -10,6 +10,8 @@ import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.core.env.Environment;
 import software.amazon.awssdk.auth.credentials.AwsBasicCredentials;
+import software.amazon.awssdk.auth.credentials.AwsCredentialsProvider;
+import software.amazon.awssdk.auth.credentials.DefaultCredentialsProvider;
 import software.amazon.awssdk.auth.credentials.StaticCredentialsProvider;
 import software.amazon.awssdk.core.checksums.RequestChecksumCalculation;
 import software.amazon.awssdk.core.checksums.ResponseChecksumValidation;
@@ -29,6 +31,9 @@ import software.amazon.awssdk.services.s3.model.S3Exception;
  * <p>SEC-16 (S10): with SURGE_ENV=prod it refuses to start on the local placeholder keys ({@value #LOCAL_KEY}, which
  * S3Mock accepts) or on no keys; on a public deployment it also refuses a plain-HTTP endpoint (S3Mock, or any store
  * the keys and the ticket PDFs would cross unencrypted). Blank endpoint = AWS over HTTPS.
+ *
+ * <p>S3_CREDENTIALS=instance-role (AWS only): no keys at all, the SDK default chain reads the EC2 instance role. The key
+ * check then does not apply, the endpoint check still does. Any other value than static or instance-role is refused.
  */
 @Configuration(proxyBeanMethods = false)
 public class S3Config {
@@ -36,18 +41,22 @@ public class S3Config {
     private static final Logger log = LoggerFactory.getLogger(S3Config.class);
     /** application.yml's default for both keys: S3Mock accepts anything, real S3 nothing. */
     static final String LOCAL_KEY = "surge-local";
+    /** S3_CREDENTIALS: the keys from S3_ACCESS_KEY and S3_SECRET_KEY (the default), or the EC2 instance role. */
+    static final String STATIC = "static";
+    static final String INSTANCE_ROLE = "instance-role";
 
     @Bean
     S3Client s3Client(@Value("${surge.s3.endpoint:}") String endpoint,
                       @Value("${surge.s3.region:ap-south-1}") String region,
                       @Value("${surge.s3.access-key:surge-local}") String accessKey,
                       @Value("${surge.s3.secret-key:surge-local}") String secretKey,
+                      @Value("${surge.s3.credentials:static}") String credentials,
                       Environment environment) {
-        checkSettings(environment, endpoint, accessKey, secretKey);
+        checkSettings(environment, endpoint, accessKey, secretKey, credentials);
         S3ClientBuilder builder = S3Client.builder()
                 .httpClientBuilder(UrlConnectionHttpClient.builder())
                 .region(Region.of(region))
-                .credentialsProvider(StaticCredentialsProvider.create(AwsBasicCredentials.create(accessKey, secretKey)))
+                .credentialsProvider(credentialsProvider(credentials, accessKey, secretKey))
                 .forcePathStyle(true)
                 // S3-compatible servers do not all understand the SDK's default trailing checksums.
                 .requestChecksumCalculation(RequestChecksumCalculation.WHEN_REQUIRED)
@@ -58,13 +67,25 @@ public class S3Config {
         return builder.build();
     }
 
+    /** instance-role: the SDK default chain (on EC2, the instance profile through IMDSv2), so no keys sit on disk. */
+    private static AwsCredentialsProvider credentialsProvider(String credentials, String accessKey, String secretKey) {
+        return INSTANCE_ROLE.equals(credentials)
+                ? DefaultCredentialsProvider.builder().build()
+                : StaticCredentialsProvider.create(AwsBasicCredentials.create(accessKey, secretKey));
+    }
+
     /** See the class comment. Messages name variables, never values. */
-    static void checkSettings(Environment environment, String endpoint, String accessKey, String secretKey) {
+    static void checkSettings(Environment environment, String endpoint, String accessKey, String secretKey,
+                              String credentials) {
+        if (!STATIC.equals(credentials) && !INSTANCE_ROLE.equals(credentials)) {
+            throw new IllegalStateException("S3_CREDENTIALS must be static or instance-role");
+        }
         if (SurgeEnv.from(environment) != SurgeEnv.PROD) {
             return;
         }
-        if (accessKey == null || accessKey.isBlank() || secretKey == null || secretKey.isBlank()
-                || LOCAL_KEY.equals(accessKey.strip()) || LOCAL_KEY.equals(secretKey.strip())) {
+        if (STATIC.equals(credentials) && (accessKey == null || accessKey.isBlank() || secretKey == null
+                || secretKey.isBlank()
+                || LOCAL_KEY.equals(accessKey.strip()) || LOCAL_KEY.equals(secretKey.strip()))) {
             throw new IllegalStateException("S3_ACCESS_KEY and S3_SECRET_KEY must be set to real keys (not the local "
                     + "placeholder) when SURGE_ENV=prod");
         }

@@ -1,0 +1,36 @@
+# AWS overlay (Phase 5): the production overlay on one EC2 instance, with S3 reached through the instance's IAM role
+# and mail sent through Amazon SES. Read docs/AWS.md first; it builds on docs/DEPLOY.md.
+#
+#   docker compose -f compose.yaml -f compose.prod.yaml -f compose.aws.yaml --profile core --profile platform up -d --build
+#
+# Always after compose.prod.yaml, never with compose.dev.yaml (Mailpit and S3Mock). This file holds no credential:
+#   - S3: S3_ENDPOINT is blank (real AWS over HTTPS) and S3_CREDENTIALS=instance-role. notification-service then asks
+#     the AWS SDK default credentials chain, which on EC2 is the instance profile through IMDSv2. The two key files
+#     s3_access_key and s3_secret_key are not mounted, so they need not exist. S3_BUCKET and S3_REGION come from .env.
+#   - Mail: SES's SMTP endpoint goes in .env (MAIL_HOST=email-smtp.<region>.amazonaws.com, MAIL_PORT=587), the SES SMTP
+#     user name in MAIL_USERNAME and the SES SMTP password in docker/secrets/mail_password, exactly as compose.prod.yaml
+#     already expects. Nothing to add here.
+#
+# Check without starting anything (only 80 and 443 published, no Mailpit, no S3Mock):
+#   docker compose -f compose.yaml -f compose.prod.yaml -f compose.aws.yaml --profile core --profile platform config -q
+
+services:
+  notification-service:
+    environment:
+      S3_ENDPOINT: ""
+      S3_CREDENTIALS: instance-role
+    # compose.yaml mounts s3_access_key and s3_secret_key here and compose.prod.yaml adds mail_password. Replace the
+    # whole list: the same secrets as compose.yaml minus the two S3 key files, plus mail_password.
+    secrets: !override
+      - { source: config_password, target: /run/secrets/env/CONFIG_PASSWORD }
+      - { source: eureka_password, target: /run/secrets/env/EUREKA_PASSWORD }
+      - { source: metrics_password, target: /run/secrets/env/METRICS_PASSWORD }
+      - { source: mysql_notification_password, target: /run/secrets/env/MYSQL_PASSWORD }
+      - { source: kafka_notification_password, target: /run/secrets/env/KAFKA_PASSWORD }
+      - { source: rabbit_notification_password, target: /run/secrets/env/RABBIT_PASSWORD }
+      - { source: surge_ticket_qr_key, target: /run/secrets/env/SURGE_TICKET_QR_KEY }
+      - { source: mail_password, target: /run/secrets/env/MAIL_PASSWORD }
+      - source: internal_jwks
+        target: internal-jwks.json
+      - source: notification_key
+        target: notification.jwk
