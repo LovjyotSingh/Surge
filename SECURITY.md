@@ -29,7 +29,7 @@ The threat model is the one the design was audited against: one server running D
 
 **Out of scope**
 
-- Running `compose.dev.yaml`, `compose.loadtest.yaml` or `compose.observability.yaml` on a public host. All three are documented as local only: the dev overlay exposes Mailpit (every email) and S3Mock, the load-test overlay turns on test-token minting, and the observability overlay publishes Prometheus, Alertmanager and Zipkin with no sign-in (on `127.0.0.1` only) and shares one flat `obs` network.
+- Running `compose.dev.yaml`, `compose.loadtest.yaml`, `compose.observability.yaml` or `compose.jenkins.yaml` on a public host, or the kind cluster's `k8s/overlays/kind` anywhere but your own machine. All are documented as local only (Jenkins and the cluster are described below): the dev overlay exposes Mailpit (every email) and S3Mock, the load-test overlay turns on test-token minting, and the observability overlay publishes Prometheus, Alertmanager and Zipkin with no sign-in (on `127.0.0.1` only) and shares one flat `obs` network.
 - Vulnerabilities in third-party images or libraries that Surge's configuration does not make reachable; report those upstream. (Do tell me if a pinned version is affected and reachable.)
 - Volumetric denial of service. Surge limits each client, but one server can always be flooded.
 - payment-service's chaos settings: they are an admin-only demo feature, and the admin is trusted.
@@ -96,6 +96,25 @@ nginx is the only container with a published port, and it forwards `/api/` only 
 - **Failure never stops the product.** A malformed or unreachable Logstash or Zipkin address drops log lines and spans and nothing else ([LogstashShipping](common/src/main/java/dev/surge/common/logging/LogstashShipping.java), [ZipkinExportGate](common/src/main/java/dev/surge/common/tracing/ZipkinExportGate.java)).
 - The observability containers follow the same hardening as the rest of the platform (all capabilities dropped, `no-new-privileges`, read-only root file system, pid and memory limits, images pinned by digest).
 
+### Jenkins and Kubernetes (phase 5)
+
+Both are for your own machine. Neither is part of the deployment threat model above, which is one server running Docker Compose.
+
+**Jenkins** ([compose.jenkins.yaml](compose.jenkins.yaml), [tools/jenkins/](tools/jenkins/), [Jenkinsfile](Jenkinsfile)):
+
+- **The Docker socket is root on the host.** The pipeline builds images, runs Testcontainers and creates a kind cluster, so the Jenkins container mounts `/var/run/docker.sock`. Anything that can run a build or a script in Jenkins can start a container with the host's file system mounted, so it controls the machine. This cannot be removed without losing those jobs. What limits it: Jenkins is published on `127.0.0.1:8091` only, anonymous users can read nothing (no sign-up, one `admin` user whose password is a generated secret file read through Docker's secrets, never an environment variable), the Jenkins agent port is off, and the container runs with all capabilities dropped, `no-new-privileges`, a read-only root file system and memory and pid limits. Run it only on a machine you own, for code you trust, and never on a shared or public host.
+- **Build agents inherit the controller's mounts.** The Docker agents of the Backend and Web stages are started with the controller's volumes, so they can see the socket and the read-only `/surge-secrets` and `.env` mounts. The pipeline sets the two variables that point at them (`SURGE_SECRETS_DIR`, `SURGE_ENV_FILE`) only in the deploy stage, and the secrets are never copied into the workspace, but the files are reachable from a stage that runs code you did not write. That is one more reason to run only your own branch.
+- **Only committed code runs**, and nothing is downloaded unchecked: the Jenkins base image is pinned by digest, the plugins by version, and the Docker CLI, buildx, kubectl and kind binaries by SHA-256 ([Dockerfile](tools/jenkins/Dockerfile)). The console of the final builds was checked for every secret value (`scripts/k8s/check-no-secrets-in.sh`) and holds none.
+
+**Kubernetes on kind** ([k8s/](k8s/), [scripts/k8s/](scripts/k8s/)):
+
+- **Pod Security "restricted" is enforced** on the namespace `surge` (and also set to warn and audit), so the API server refuses a pod that is privileged or runs as root. Every pod runs as a non-root user with `allowPrivilegeEscalation: false`, all capabilities dropped, the `RuntimeDefault` seccomp profile, a read-only root file system (writes go to a volume) and CPU and memory limits, and mounts no service-account token. This was checked by trying a privileged pod, which was refused.
+- **Network policies deny everything, then allow what is needed.** 20 policies: default deny for ingress and egress, DNS, traffic inside the namespace, and one ingress rule per workload and per store (web from anywhere on 8080, the gateway only from web, each store only from the services that use it). Only auth-service and notification-service may leave the cluster (SMTP and S3). `scripts/k8s/check-network-policies.sh` proves it from inside with 63 probes.
+- **Secrets come from files, never from manifests.** `scripts/k8s/up.sh` turns each file in `docker/secrets/` into a Kubernetes Secret with server-side apply (client-side apply would keep a copy of the values in an annotation), and pods mount them as files (mode 0440) at the path Compose uses, so no password is an environment variable. The manifests contain no value, so CI renders and checks them without secrets, and the scripts' output was checked for every secret value.
+- **`imagePullPolicy: Never` for Surge's own images.** They exist only on your machine and are loaded into the node. A registry pull of `surge/...` could fetch someone else's image. Third-party images are pinned by digest, and the vendored metrics-server manifest carries the SHA-256 of the upstream file.
+- **Published port.** The only way in from the host is `127.0.0.1:8090`; the NodePort is not reachable from the network. Mailpit and S3Mock run on kind as on Compose (every email readable, any S3 key accepted) and are development stand-ins only.
+- **CI gates it.** The Trivy misconfiguration scan fails the build on any HIGH or CRITICAL finding in the repository and in the rendered kind overlay, and kubeconform checks every manifest.
+
 ### Supply chain
 
 - Every GitHub Action is pinned to a commit SHA, and workflows have read-only permissions ([ci.yml](.github/workflows/ci.yml)).
@@ -109,18 +128,19 @@ nginx is the only container with a published port, and it forwards `/api/` only 
 - **Design** (each one, with why it is accepted, what limits it and what would fix it, is in [docs/security/accepted-risks.md](docs/security/accepted-risks.md#design-and-operational-risks)):
   - A captured internal identity token can be replayed, but only within its 60 seconds and only against the one service it is addressed to.
   - The login throttle and payment-service's store live in memory, so those services run as one instance.
-  - **N2 (Medium):** every Spring service shares one Eureka credential, and any authenticated client may register under any application name. Exploiting it needs a compromised container. The planned fix is static Docker DNS URIs on a single VM, or one Eureka user per service limited to its own name; on Kubernetes, service DNS replaces Eureka.
+  - **N2 (Medium):** every Spring service shares one Eureka credential, and any authenticated client may register under any application name. Exploiting it needs a compromised container. The planned fix is static Docker DNS URIs on a single VM, or one Eureka user per service limited to its own name; on Kubernetes (phase 5), service DNS replaces Eureka, so the risk does not exist there.
   - **N5 (Low):** search, list and detail share the gateway's 300-call bulkhead for catalog, so a flood of searches can make the others answer 503 (booking is unaffected). A bulkhead per operation would fix it.
   - The TLS private key is mode 640 with group 101 (nginx's gid) so the unprivileged nginx can read it; check that gid 101 is not a host system group.
   - **SEC-22:** the token is kept in `sessionStorage`; the strict CSP (no inline script) is what protects it. An `HttpOnly` cookie with CSRF protection would be the fix.
   - **SEC-23:** signup answers 409 for a taken email, so anyone can test whether an address is registered. A uniform "check your email" answer would fix it.
   - A seat update (`AVAILABLE` or `HELD`) can arrive after `SOLD`. Clicking that seat gets 409 `seat-taken` and the web app reloads the seat map; booking never sells it twice. A per-event sequence number would fix it.
   - Ticket email is at-least-once: a failed commit after sending causes a second, identical email.
-  - Trivy's misconfiguration scan is advisory, not a gate.
   - **Observability overlay** (development and demos only; never in `compose.prod.yaml`; details in [accepted-risks.md](docs/security/accepted-risks.md#observability-overlay-development-and-demo-only)):
     - One flat `obs` network joins every Spring service, including the edge-facing gateway, to Alertmanager, whose silences API has no authentication. A compromised service on it could silence `SeatsOversold`.
     - Prometheus, Alertmanager and Zipkin have no sign-in (published on `127.0.0.1` only), and Logstash's TCP input accepts any sender on the `obs` network.
     - `kibana_reader`, the account you sign in to Kibana with, carries the built-in `kibana_admin` role.
     - The scrape targets are static, so each service must stay at one replica.
     - Logs are append-only but not tamper-evident, and are deleted after 7 days.
+  - **Jenkins (phase 5):** the Docker socket is root on the host, and its build agents inherit the controller's mounts, including the read-only secrets. Local use only, on `127.0.0.1` (see above).
+  - **kind (phase 5):** the policies are enforced by kindnet, which learns a new pod's address about a second after the pod starts and lets its traffic through until then. The external egress rule for auth and notification excludes only the pod and service ranges, so those two pods can reach the kind node's Docker network (the API server on 6443, with no token mounted to use it); a real cluster would also exclude its node range. A single payment circuit breaker per booking replica means the autoscaled replicas do not share state (LEARN 7.14).
   - TLS exists only in the production overlay (`compose.prod.yaml`, see [docs/DEPLOY.md](docs/DEPLOY.md)); the local stack is plain HTTP on `127.0.0.1`.

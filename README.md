@@ -6,7 +6,9 @@ Surge is a flash-sale ticket booking platform. When a big sale opens, thousands 
 
 - **Phase 1** built the booking core: one Spring Boot service on Java 25 that keeps the rush in Redis (atomic seat holds written in Lua), writes orders to MySQL with optimistic locking, and pushes live seat updates to the browser.
 - **Phase 2** turns it into a Spring Cloud microservices platform: sign-up and login with JWTs through an API gateway, typo-tolerant event search in Elasticsearch, a separate payment service behind a circuit breaker, Kafka order events, and a RabbitMQ ticket queue that emails a PDF ticket (with a signed QR code) stored in S3. Every service verifies a gateway-signed identity token, every store and broker has its own credentials, and the whole stack runs hardened in Docker Compose.
-- **Phase 3** (this code) makes it observable, as an optional overlay: Prometheus metrics, three Grafana dashboards, JSON logs in Kibana, distributed traces in Zipkin and five alert rules that email you. See [Observability](#observability).
+- **Phase 3** makes it observable, as an optional overlay: Prometheus metrics, three Grafana dashboards, JSON logs in Kibana, distributed traces in Zipkin and five alert rules that email you. See [Observability](#observability).
+- **Phase 4** (an AI assistant and an AI on-call agent) was dropped on 2026-12-01 and nothing of it was built; [DESIGN.md section 8](docs/DESIGN.md#8-ai-phase-4-dropped) says why.
+- **Phase 5** (this code) delivers it: the same platform on a local Kubernetes cluster ([kind](#run-it-on-kubernetes-kind)), a [Jenkins](#jenkins) pipeline that builds, tests, scans and deploys it to a throwaway cluster, a guide for running it on [AWS](docs/AWS.md), and a script for recording a [demo](docs/DEMO.md).
 
 A load tester fires 10,000 concurrent buyers at it, through nginx and the gateway like real browsers, to check that no seat is sold twice (the database's unique constraint is what guarantees it; the test shows the guarantee holds under a real sale's contention).
 
@@ -128,7 +130,9 @@ The observability overlay (phase 3) is optional and sits beside this platform; i
 | Micrometer, Prometheus, Grafana, Alertmanager | Metrics, three provisioned dashboards, five alert rules, alert emails (observability overlay) |
 | Logstash, Elasticsearch, Kibana | Structured JSON logs from every service, searchable by trace ID and request ID (observability overlay) |
 | Micrometer Tracing (OpenTelemetry), Zipkin | Distributed traces across HTTP, the outbox, Kafka and RabbitMQ (observability overlay) |
-| GitHub Actions | CI (tests, image builds with Trivy, Compose checks), CodeQL, OSV and npm audit, Dependabot |
+| Kubernetes (kind), Kustomize | The platform on a local cluster: Deployments, StatefulSets, probes, a horizontal autoscaler on booking, NetworkPolicies, Pod Security "restricted" |
+| GitHub Actions | CI (tests, image builds with Trivy, Compose checks, Kubernetes manifest checks), CodeQL, OSV and npm audit, Dependabot |
+| Jenkins | A local pipeline that mirrors CI and deploys to a throwaway kind cluster |
 
 ## Quick start
 
@@ -139,7 +143,7 @@ docker/gen-secrets.sh    # once: user names and settings go to .env (mode 600); 
 docker compose -f compose.yaml -f compose.dev.yaml --profile core --profile platform up -d --build
 ```
 
-- `docker/gen-secrets.sh` writes a random value for every credential (MySQL users, Redis ACL users, RabbitMQ and Kafka users, Elasticsearch, Eureka, config server, the admin password, the ticket QR key, the metrics scrape password and the Logstash, Kibana and Grafana passwords of the observability overlay), plus the JWT signing key and the internal identity keys. User names and settings go to `.env` (mode 600); every password and key goes to its own file in `docker/secrets/` (mode 700, one file each). Nothing has a default: Compose refuses to start until the script has run. Compose mounts each file read-only into only the containers that use it, at `/run/secrets/env/<VARIABLE>`, and the services read it there ([SecretFiles](common/src/main/java/dev/surge/common/security/SecretFiles.java)), so no password is an environment variable and `docker inspect` shows none. The script never overwrites what exists: without `--force` it writes only what is missing, and `--force` replaces every generated value but keeps the provider secrets (`mail_password`, `s3_access_key`, `s3_secret_key`) and every `.env` line it does not own (read the notes at the top of the script first). `docker/set-secret.sh <name>` writes one secret file from standard input, for your provider's secrets, so a value never appears in `ps` or your shell history. How a production server stores and rotates secrets is in [docs/DEPLOY.md](docs/DEPLOY.md).
+- `docker/gen-secrets.sh` writes a random value for every credential (MySQL users, Redis ACL users, RabbitMQ and Kafka users, Elasticsearch, Eureka, config server, the admin password, the ticket QR key, the metrics scrape password the Logstash, Kibana and Grafana passwords of the observability overlay and the Jenkins admin password), plus the JWT signing key and the internal identity keys. User names and settings go to `.env` (mode 600); every password and key goes to its own file in `docker/secrets/` (mode 700, one file each). Nothing has a default: Compose refuses to start until the script has run. Compose mounts each file read-only into only the containers that use it, at `/run/secrets/env/<VARIABLE>`, and the services read it there ([SecretFiles](common/src/main/java/dev/surge/common/security/SecretFiles.java)), so no password is an environment variable and `docker inspect` shows none. The script never overwrites what exists: without `--force` it writes only what is missing, and `--force` replaces every generated value but keeps the provider secrets (`mail_password`, `s3_access_key`, `s3_secret_key`) and every `.env` line it does not own (read the notes at the top of the script first). `docker/set-secret.sh <name>` writes one secret file from standard input, for your provider's secrets, so a value never appears in `ps` or your shell history. How a production server stores and rotates secrets is in [docs/DEPLOY.md](docs/DEPLOY.md).
 - `compose.yaml` is the platform: the `core` profile is MySQL, Redis and booking-service; `platform` is everything else (Kafka, RabbitMQ, Elasticsearch, the other services, the gateway and nginx). Every Spring service runs with `SURGE_ENV=prod`, so it refuses to start with a development key or a missing credential (the one exception: auth under the load-test overlay, see below).
 - `compose.dev.yaml` adds **Mailpit** (catches every email) and **S3Mock** (fake S3), and debug ports bound to `127.0.0.1`. Never use it on a server. Without it, set the `MAIL_*` and `S3_*` settings in `.env` and the secrets with `docker/set-secret.sh`.
 
@@ -193,7 +197,7 @@ Phase 3 adds an optional overlay, [compose.observability.yaml](compose.observabi
 - **Dashboards.** Grafana has three, provisioned from JSON in the repository: Sale overview, Service health and Resilience.
 - **Logs.** Every service sends its log lines as JSON to Logstash, which writes them to Elasticsearch (`logs-surge-*`, kept 7 days). Kibana has a data view and three saved searches: by trace ID, by request ID, and errors by service.
 - **Traces.** Spans go to Zipkin through the OpenTelemetry bridge. One trace follows a request from the gateway through booking and payment, across the outbox relay, Kafka and RabbitMQ, to the consumers.
-- **Alerts.** Five Prometheus rules (checkout p95 above 1 s for a minute, payment circuit open, more than 5% of a service's requests answered 5xx for 2 minutes, outbox backlog above 500 for a minute, any oversold seat) go to Alertmanager, which emails them to Mailpit. Phase 4's `ai-service` is planned to take that over.
+- **Alerts.** Five Prometheus rules (checkout p95 above 1 s for a minute, payment circuit open, more than 5% of a service's requests answered 5xx for 2 minutes, outbox backlog above 500 for a minute, any oversold seat) go to Alertmanager, which emails them to Mailpit.
 
 The overlay is for development and demos, like `compose.dev.yaml`, and is always used on top of it (Alertmanager reaches Mailpit through the dev overlay's network). It is never part of `compose.prod.yaml`. Without it nothing above exists and the services send nothing anywhere.
 
@@ -204,7 +208,7 @@ docker/gen-secrets.sh
 docker compose -f compose.yaml -f compose.dev.yaml -f compose.observability.yaml --profile core --profile platform --profile observability up -d --build --wait
 ```
 
-**Upgrading from an earlier checkout:** run `docker/gen-secrets.sh` again first. It writes only what is missing, which is now `metrics_password` (the password Prometheus scrapes with) and five passwords for the overlay (`logstash_writer_password`, `kibana_system_password`, `kibana_reader_password`, `grafana_admin_password`, `grafana_reader_password`). The services read `metrics_password` too, so recreate them with the `up` above. If you ran `up` before the script, Docker made an empty directory in `docker/secrets/` for each missing file: the script removes an empty one and writes the file, and stops, writing nothing, if a directory has something in it.
+**Upgrading from an earlier checkout:** run `docker/gen-secrets.sh` again first. It writes only what is missing, which is now `metrics_password` (the password Prometheus scrapes with), five passwords for the overlay (`logstash_writer_password`, `kibana_system_password`, `kibana_reader_password`, `grafana_admin_password`, `grafana_reader_password`) and, for the Jenkins container ([Jenkins](#jenkins)), `jenkins_admin_password`. The services read `metrics_password` too, so recreate them with the `up` above. If you ran `up` before the script, Docker made an empty directory in `docker/secrets/` for each missing file: the script removes an empty one and writes the file, and stops, writing nothing, if a directory has something in it.
 
 Everything listens on `127.0.0.1` only:
 
@@ -238,6 +242,52 @@ Never put `--profile smoke` or `--profile loadtest` in an `up`: those are tools 
 - **Kibana finds the requests that logged.** A clean checkout writes no log line, so it has nothing in Kibana. A request that logged anything (a payment retry, a refused call, an admin action) is found with the saved search "By request ID", and its `traceId` opens the same trace in Zipkin. "By trace ID" shows every line of that trace, from every service.
 
 [LEARN.md](LEARN.md#532-prometheus-and-micrometer) explains each piece, what to look at and the interview questions.
+
+## Run it on Kubernetes (kind)
+
+Phase 5 runs the same platform on a local [kind](https://kind.sigs.k8s.io/) cluster (Kubernetes in a Docker container), from the manifests in [k8s/](k8s/) and the scripts in [scripts/k8s/](scripts/k8s/). It is a second way to run Surge, not a replacement for Compose, and it uses the same images and the same secret files. Differences from Compose, and why: [LEARN.md sections 5.37 to 5.40](LEARN.md#537-kubernetes-and-kind) and [DESIGN.md section 11](docs/DESIGN.md#11-delivery-phase-5-built).
+
+**You need:** Docker Desktop with at least 12 GB of memory (the cluster used 6.37 GiB of an 11.54 GiB VM after a smoke run), `kind` and `kubectl` on the PATH (kind v0.33.0 and a kubectl 1.32 or newer were used), Git Bash on Windows, and `docker/gen-secrets.sh` run once. **One thing at a time:** stop the Compose stack first. `up.sh` refuses to start while it is running, or while any other kind cluster exists, and changes nothing.
+
+```bash
+docker compose -f compose.yaml -f compose.dev.yaml --profile core --profile platform --profile smoke build   # the images, once and after code changes
+bash scripts/k8s/up.sh        # the cluster "surge", metrics-server, the namespace and one Secret per workload from docker/secrets/
+bash scripts/k8s/deploy.sh    # loads the images into the cluster, applies the stores, then the platform, and waits until it is available
+bash scripts/k8s/smoke.sh     # the ten end-to-end checks, as a Job in the cluster: "10 passed, 0 failed"
+```
+
+Open **http://localhost:8090** (kind maps the web Service's NodePort 30080 to `127.0.0.1:8090`; 8090, not 8080, so it never collides with a Compose stack). The admin is `admin@surge.local` with the password in `docker/secrets/surge_admin_password`, as on Compose. Mailpit is not published; to read sign-up codes run `kubectl --context kind-surge -n surge port-forward svc/mailpit 8025` and open http://localhost:8025.
+
+```bash
+kubectl --context kind-surge -n surge get pods     # every pod, with restarts
+kubectl --context kind-surge -n surge get hpa      # booking-service: CPU against its 70 % target, 1 to 3 replicas
+bash scripts/k8s/check-network-policies.sh         # 63 probes prove what each pod may and may not reach (about 2 minutes; not during a smoke run)
+bash scripts/k8s/validate.sh                       # render every kustomization and check it with kubeconform (CI runs this too)
+bash scripts/k8s/down.sh                           # delete the cluster and all its data
+```
+
+Every script is safe to run again. **Times, from real runs:** `up.sh` 66 s on a fresh cluster (126 s in the first run), `deploy.sh` 374 s on a fresh cluster and 253 s on a running one (about 3 minutes of that is loading the 9 images into the node), 440 s from nothing to every Deployment available, the smoke Job under a minute.
+
+What runs: eight workloads as Deployments (config-server, auth, payment, catalog, booking, notification, gateway and web), six stores as single-replica StatefulSets with their data on volumes (MySQL, Redis, the gateway's Redis, Kafka, RabbitMQ, Elasticsearch), Mailpit and S3Mock standing in for mail and S3 as on Compose, 20 NetworkPolicies, and a horizontal autoscaler on booking-service. There is no Eureka (the services find each other through Kubernetes Services) and no observability overlay on kind.
+
+## Jenkins
+
+A [Jenkinsfile](Jenkinsfile) runs in a local Jenkins container. It runs what [ci.yml](.github/workflows/ci.yml) runs (backend tests, web tests, the 11 images, the Trivy image scan, the Kubernetes manifest check) and then does what CI cannot: it deploys the images it just built to a throwaway kind cluster, `surge-ci`, and runs the smoke Job there. Jenkins is the configuration in [compose.jenkins.yaml](compose.jenkins.yaml) and [tools/jenkins/](tools/jenkins/) (a pinned image, pinned plugins, and Configuration as Code, so nothing is set up by hand).
+
+```bash
+docker/gen-secrets.sh                                       # once: adds docker/secrets/jenkins_admin_password
+docker compose -f compose.jenkins.yaml up -d --build --wait
+```
+
+Open **http://127.0.0.1:8091** and sign in as `admin` with the password in `docker/secrets/jenkins_admin_password` (anonymous users can read nothing). Click **Build Now** on the job `surge`, which clones this repository's `main` from GitHub. To run a branch of your own checkout instead (it must be committed: the pipeline checks out commits, not your working tree), recreate the container with `SURGE_REPO_URL=file:///repo SURGE_BRANCH=<branch> SURGE_ALLOW_LOCAL_CHECKOUT=true docker compose -f compose.jenkins.yaml up -d --force-recreate --wait`. Stop it with `docker compose -f compose.jenkins.yaml down` (the build history and the Maven cache are kept in volumes).
+
+The eight stages: **Preflight** (refuses to start while the Compose stack or another kind cluster is running), **Backend** (`mvn verify` with Testcontainers against the host's Docker, 1,066 JUnit tests), **Web** (Vitest, the build, the dashboard checks), **Images** (the 11 images), **Image scan** (Trivy, HIGH and CRITICAL with a fix fails the build), **Kubernetes manifests** (`validate.sh`), **Deploy to kind** (`up.sh` and `deploy.sh` on `surge-ci`) and **Smoke on kind** (`smoke.sh`). Whatever happens, the last step deletes the cluster and this build's images.
+
+**How long it took.** The final run (build #8) was green in 13 min 40 s on a warm machine (Maven cache, image cache and Trivy database all cached): Preflight 16 s, Backend 5 min 5 s, Web 13 s, Images 12 s, Image scan 6 s, Kubernetes manifests 7 s, Deploy to kind 7 min 5 s, Smoke on kind 32 s. A colder run (build #4) took 27 min 14 s. Both ran 1,066 backend tests with 0 failures and passed the smoke test 10 of 10. It needs the same memory as a Compose run, so stop the Compose stack and delete the `surge` cluster (`bash scripts/k8s/down.sh`) first, and leave the machine alone while it runs: one build failed once when image loading was killed for lack of memory (exit 137) and passed when run again.
+
+**Jenkins controls your Docker.** It needs the Docker socket to build images, run Testcontainers and create the cluster, and the socket is root on the host. Run it only on a machine you own, for code you trust; it listens on `127.0.0.1` only. See [SECURITY.md](SECURITY.md#jenkins-and-kubernetes-phase-5).
+
+More: [docs/AWS.md](docs/AWS.md) (running Surge on one EC2 instance: written and checked, not applied) and [docs/DEMO.md](docs/DEMO.md) (a script for a 4 to 6 minute screen recording).
 
 ## API
 
@@ -288,17 +338,22 @@ Every error, from any service or the gateway, uses the Problem Details JSON form
 
 ## Deploying
 
-Running Surge on a public server needs TLS and production settings that the local stack does not have. `compose.prod.yaml` is the production overlay: nginx serves TLS 1.2 and 1.3 on 443 with HSTS ([web/nginx-tls.conf](web/nginx-tls.conf)) and port 80 only redirects; mail goes through your SMTP provider with AUTH and required STARTTLS, and tickets to a real private S3 bucket; and every Spring service runs with `SURGE_PUBLIC_DEPLOYMENT=true`, so it refuses to start on a development setting (a blank or too-wide trusted-proxy list, mail without AUTH or STARTTLS, development S3 keys or a plain-HTTP S3 endpoint, a non-`https://` `PUBLIC_BASE_URL`, the `@surge.local` admin email, load-test subjects). [docs/DEPLOY.md](docs/DEPLOY.md) is the step-by-step runbook (server, firewall, certificates, secrets, backups, rotation and post-deploy checks). `compose.tls-local.yaml` tries the same TLS edge on your machine with a self-signed certificate (`docker/gen-selfsigned-cert.sh`). Never deploy with `compose.dev.yaml`, `compose.loadtest.yaml` or `compose.tls-local.yaml`.
+Running Surge on a public server needs TLS and production settings that the local stack does not have. `compose.prod.yaml` is the production overlay: nginx serves TLS 1.2 and 1.3 on 443 with HSTS ([web/nginx-tls.conf](web/nginx-tls.conf)) and port 80 only redirects; mail goes through your SMTP provider with AUTH and required STARTTLS, and tickets to a real private S3 bucket; and every Spring service runs with `SURGE_PUBLIC_DEPLOYMENT=true`, so it refuses to start on a development setting (a blank or too-wide trusted-proxy list, mail without AUTH or STARTTLS, development S3 keys or a plain-HTTP S3 endpoint, a non-`https://` `PUBLIC_BASE_URL`, the `@surge.local` admin email, load-test subjects). [docs/DEPLOY.md](docs/DEPLOY.md) is the step-by-step runbook (server, firewall, certificates, secrets, backups, rotation and post-deploy checks). `compose.tls-local.yaml` tries the same TLS edge on your machine with a self-signed certificate (`docker/gen-selfsigned-cert.sh`). Never deploy with `compose.dev.yaml`, `compose.loadtest.yaml` or `compose.tls-local.yaml`. On AWS, [docs/AWS.md](docs/AWS.md) builds on this runbook (an instance role instead of S3 keys, SES for mail); it was written and checked but never applied to a real account.
 
 ## Limits, stated plainly
 
-- **One instance of everything.** One gateway, one of each service, one MySQL server (a database per service), one Kafka broker (replication factor 1), one RabbitMQ node, one Elasticsearch node. payment-service keeps payments in memory and auth keeps its login throttle in memory, so both must stay single-instance until that state moves to Redis.
+- **One instance of everything.** One gateway, one of each service, one MySQL server (a database per service), one Kafka broker (replication factor 1), one RabbitMQ node, one Elasticsearch node. payment-service keeps payments in memory and auth keeps its login throttle in memory, so both must stay single-instance until that state moves to Redis. On Kubernetes only booking-service scales (1 to 3 replicas at 70 % CPU): its payment circuit breaker is kept in each replica, so with two replicas one may have its circuit open while the other does not, and `smoke.sh` pins the gateway to one booking replica for its run to keep its payment check meaningful.
 - **Fake payments.** payment-service is a stand-in provider with chaos settings, not a real payment gateway.
 - **Local numbers.** The load test shows correctness under contention on one laptop, not production capacity. At sale start the CPU was saturated and p95 latencies were 12 to 13 seconds.
 - **Retries cost rate-limit tokens.** The gateway's rate limiters run before its circuit breaker, so a client that retries `503 service-busy` too often gets `429`. A checkout that takes longer than the gateway's 10-second breaker timeout can get `503` although booking completes it; retrying with the same `Idempotency-Key` returns the order. The timeouts nest inside each other (nginx 35 s, gateway 30 s, breaker 10 s, booking's Redis 2 s and database connection 3 s) so a stuck dependency becomes a fast, retryable `503`.
 - **At-least-once email.** If the notification transaction fails to commit after the email was sent, the retry sends it again (same PDF, same link).
 - **Observability is an overlay for development and demos.** The platform runs without it. Its Prometheus, Alertmanager and Zipkin have no sign-in (they are published on `127.0.0.1` only), Zipkin keeps the newest 150,000 spans in memory, logs are kept 7 days, and `compose.prod.yaml` never includes it. See [Observability](#observability) and [SECURITY.md](SECURITY.md).
 - **No cancellations, and a hold is lost on page refresh** (the page keeps it in memory only), as in phase 1.
+- **The load test is not a Kubernetes workload.** The restricted Pod Security level allows no sysctls, so the deep accept queue (`net.core.somaxconn`) that the 10,000-buyer test needs is a Compose-only setting. The load test and the observability overlay run on Compose; the kind cluster runs the platform and the smoke test.
+- **kind is a developer's cluster.** One node, and no Ingress controller, Eureka or observability. The network policies are enforced by kindnet, which learns a new pod's address about a second after it starts, so a pod's first second is unfiltered. The egress rule for auth and notification (SMTP, S3) excludes only the pod and service ranges, so those two pods can also reach the node's Docker network. No service-account token is mounted, so it is not usable, but a real cluster would exclude its node range too.
+- **One cluster or stack at a time.** The Docker VM (about 11.5 GiB) holds one of: the Compose stack with the observability overlay (about 10.2 GiB), the `surge` cluster (6.37 GiB), or the Jenkins pipeline's `surge-ci` cluster with its build. The scripts refuse to start a second.
+- **Jenkins controls the host's Docker daemon** (the socket is root on the host), so it is for a machine you own and code you trust. A pipeline run takes 13 to 27 minutes, and only committed code runs.
+- **The AWS guide has never been applied** to a real account ([docs/AWS.md](docs/AWS.md)).
 - **TLS** comes only with the production overlay ([docs/DEPLOY.md](docs/DEPLOY.md)); the local stack is plain HTTP on `127.0.0.1`, and traffic between containers is not encrypted.
 
 ## Run the tests
@@ -331,8 +386,13 @@ On Windows PowerShell use `.\mvnw.cmd -B verify`. You need JDK 25 and Node 24 fo
 | [web/](web/) | React app and the nginx config that serves it |
 | [docker/](docker/) | The service Dockerfile, `gen-secrets.sh` and `set-secret.sh` (the secret files), `gen-selfsigned-cert.sh`, and the MySQL, Redis, RabbitMQ, Kafka and Elasticsearch set-up |
 | [docker/observability/](docker/observability/) | Phase 3's configuration: Prometheus (scrape and alert rules, with their unit tests), Alertmanager, the three Grafana dashboards, Logstash, the Elasticsearch log index set-up and the Kibana data view and saved searches |
+| [k8s/](k8s/) | Phase 5's Kubernetes manifests (Kustomize): the base (stores, platform, autoscaler, network policies), the `kind` overlay, the metrics-server addon, the smoke Job and the kind cluster files |
 | [scripts/](scripts/) | `check-dashboards.mjs`: CI's check of the Grafana dashboards |
-| [compose.yaml](compose.yaml), [compose.dev.yaml](compose.dev.yaml), [compose.observability.yaml](compose.observability.yaml), [compose.loadtest.yaml](compose.loadtest.yaml), [compose.prod.yaml](compose.prod.yaml), [compose.tls-local.yaml](compose.tls-local.yaml) | The platform, the local development overlay, the observability overlay, the load-test overlay, the production overlay, the local TLS try-out |
-| [docs/DEPLOY.md](docs/DEPLOY.md) | Runbook for one internet-facing VM |
-| [docs/DESIGN.md](docs/DESIGN.md) | The design for all phases: what is built and what is planned |
+| [scripts/k8s/](scripts/k8s/) | `up.sh`, `deploy.sh`, `smoke.sh`, `down.sh`, `validate.sh`, `check-network-policies.sh` and the shared `lib.sh` |
+| [tools/jenkins/](tools/jenkins/) | The Jenkins image (pinned base, tools and plugins) and its Configuration as Code |
+| [Jenkinsfile](Jenkinsfile), [compose.jenkins.yaml](compose.jenkins.yaml) | The pipeline and the container that runs it |
+| [compose.yaml](compose.yaml), [compose.dev.yaml](compose.dev.yaml), [compose.observability.yaml](compose.observability.yaml), [compose.loadtest.yaml](compose.loadtest.yaml), [compose.prod.yaml](compose.prod.yaml), [compose.tls-local.yaml](compose.tls-local.yaml), [compose.aws.yaml](compose.aws.yaml) | The platform, the local development overlay, the observability overlay, the load-test overlay, the production overlay, the local TLS try-out, the AWS overlay (instance-role S3, SES) |
+| [docs/DEPLOY.md](docs/DEPLOY.md), [docs/AWS.md](docs/AWS.md) | Runbook for one internet-facing VM, and the AWS version of it (EC2, S3 with an instance role, SES) |
+| [docs/DEMO.md](docs/DEMO.md) | The script for recording a 4 to 6 minute demo |
+| [docs/DESIGN.md](docs/DESIGN.md) | The design for all phases: what is built, and why phase 4 was dropped |
 | [LEARN.md](LEARN.md), [SECURITY.md](SECURITY.md) | The learning guide: the security design and reporting |

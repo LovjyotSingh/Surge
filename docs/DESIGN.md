@@ -1,20 +1,20 @@
 # Surge: design
 
-This is the design for all five phases of Surge. Phases 1, 2 and 3 are **built**; phases 4 and 5 are **planned, not built**. For what actually exists, read [README.md](../README.md) (how to run it, the API, the load-test result, the limits) and [LEARN.md](../LEARN.md) (a walkthrough of the code). Where an early decision here differed from what was built, this document describes what was built.
+This is the design for all five phases of Surge. Phases 1, 2, 3 and 5 are **built**; phase 4 (AI) was **dropped** on 2026-12-01 and nothing of it was ever built (section 8 says why). For what actually exists, read [README.md](../README.md) (how to run it, the API, the load-test result, the limits) and [LEARN.md](../LEARN.md) (a walkthrough of the code). Where an early decision here differed from what was built, this document describes what was built.
 
 | Phase | Scope | Status |
 |---|---|---|
 | 1 | Core booking: holds, checkout, outbox, load test, web app | Built |
 | 2 | Microservices platform: auth, catalog, payment, notification, gateway, config, discovery | Built |
 | 3 | Observability: metrics, dashboards, logs, traces, alerts | Built |
-| 4 | AI: customer assistant, on-call agent, RAG, MCP server | Planned |
-| 5 | Delivery: Kubernetes, Jenkins, AWS guide, demo | Planned |
+| 4 | AI: customer assistant, on-call agent, RAG, MCP server | Dropped |
+| 5 | Delivery: Kubernetes, Jenkins, AWS guide, demo | Built |
 
 ## 1. Summary
 
-Surge is a flash-sale ticket booking platform built as Java microservices, with a planned AI on-call agent that watches the system and diagnoses its failures.
+Surge is a flash-sale ticket booking platform built as Java microservices, with metrics, logs, traces and alerts that show the sale while it runs.
 
-The hard problem is the moment a big sale opens: thousands of users try to book a few hundred seats in the same second. Surge must sell every seat exactly once, stay responsive, and explain itself when something breaks.
+The hard problem is the moment a big sale opens: thousands of users try to book a few hundred seats in the same second. Surge must sell every seat exactly once, stay responsive, and show what it is doing when something breaks.
 
 ## 2. Goals and non-goals
 
@@ -28,7 +28,7 @@ The hard problem is the moment a big sale opens: thousands of users try to book 
 ### Non-goals
 - Real payments (a fake payment service stands in).
 - Real email delivery locally (emails go to Mailpit, a local inbox).
-- A managed public deployment. [DEPLOY.md](DEPLOY.md) is a runbook for one VM; the planned AWS guide is documentation, not applied infrastructure.
+- A managed public deployment. [DEPLOY.md](DEPLOY.md) is a runbook for one VM; [AWS.md](AWS.md) is a guide, written and checked but not applied to a real account.
 - A virtual waiting room (queue-style admission control). A possible later extension.
 - Multi-region, sharding, or a secret manager integration.
 
@@ -36,23 +36,21 @@ The hard problem is the moment a big sale opens: thousands of users try to book 
 
 | Decision | Choice | Why |
 |---|---|---|
-| Where it runs | Locally with Docker Compose | The full stack (Kafka, Elasticsearch, the observability stack) is too heavy for free hosting |
-| LLM (phase 4) | OpenRouter free models, through an OpenAI-compatible API | No cost |
-| Embeddings (phase 4) | A local ONNX model (all-MiniLM-L6-v2, 384 dimensions) in-process | No reliable free hosted embeddings; no key needed |
+| Where it runs | Locally with Docker Compose, or on a local `kind` cluster (section 11) | The full stack (Kafka, Elasticsearch, the observability stack) is too heavy for free hosting |
 | Frontend | One small Vite + React + TypeScript app | Needed to drive and demonstrate the system; kept deliberately small |
 | Structure | Maven multi-module monorepo; services added phase by phase | Something runnable after phase 1, nothing rewritten later |
 
 ## 4. Technology baseline
 
 - **Java 25 (LTS).** Since JDK 24 (JEP 491), virtual threads are no longer pinned inside `synchronized` blocks.
-- **Spring Boot 4.0.9 and Spring Cloud 2025.1.4**, one Boot version across all modules. The Spring AI release line for phase 4 is chosen when that phase starts, against the Boot version then in use.
+- **Spring Boot 4.0.9 and Spring Cloud 2025.1.4**, one Boot version across all modules.
 - **Build:** Maven Wrapper (`mvnw`), so no global Maven install is needed.
 - **Data and infrastructure (Docker images, pinned by digest):** MySQL 8.4, Redis 7.4, Kafka 4.1 (KRaft, single broker), RabbitMQ 4 (management UI), Elasticsearch 9.2 (single node), Mailpit and Adobe S3Mock (development overlay only), nginx 1.30. Observability overlay (phase 3, development and demos only): Prometheus, Alertmanager, Grafana, Logstash, Kibana (the same Elasticsearch node) and Zipkin.
 - **Frontend:** Vite, React and TypeScript, tested with Vitest. A dark, minimal UI that works down to 320 px wide.
 
 ## 5. Architecture
 
-Built (phases 1 and 2):
+Built (phases 1 and 2; the same services run on Compose and, in phase 5, on kind):
 
 ```
                  nginx (only published port)
@@ -72,7 +70,7 @@ Built (phases 1 and 2):
                   +-- seats left, sales stats, from orders.v1
 ```
 
-Phase 3 adds an optional overlay beside this (section 10): every Spring service exports metrics to Prometheus, JSON logs to Logstash then Elasticsearch then Kibana, and traces to Zipkin; Alertmanager emails alerts to Mailpit. Planned: from phase 4 on, Alertmanager posts alerts to an `ai-service`, which also runs the customer assistant and talks to an `mcp-server` that exposes read-only operations tools.
+Phase 3 adds an optional overlay beside this (section 10): every Spring service exports metrics to Prometheus, JSON logs to Logstash then Elasticsearch then Kibana, and traces to Zipkin; Alertmanager emails alerts to Mailpit.
 
 ### 5.1 Modules
 
@@ -83,7 +81,7 @@ Phase 3 adds an optional overlay beside this (section 10): every Spring service 
 | `booking-service` | 1 | Seat map, holds, checkout, orders, idempotency, hold-expiry sweeper, live seat updates (SSE), admin endpoints | MySQL `booking` database, Redis keys `hold:*`, `seat:*`, `sold:*` |
 | `tools/loadtest` | 1 | CLI that simulates N concurrent buyers on virtual threads and writes a report | none |
 | `tools/smoke` | 2 | End-to-end smoke test through nginx | none |
-| `web` | 1 onward | React app: events, search, seat map, hold countdown, checkout, sign-up, Ops page. Planned: assistant and incident views | none |
+| `web` | 1 onward | React app: events, search, seat map, hold countdown, checkout, sign-up, Ops page | none |
 | `auth-service` | 2 | Sign-up with an emailed 6-digit code, login, BCrypt passwords, issues RS256 JWTs, serves the JWKS | MySQL `auth` database |
 | `catalog-service` | 2 | Events and venues, CSV import, Elasticsearch search, consumes `orders.v1` for seats left and daily sales | MySQL `catalog` database, Elasticsearch index `events` |
 | `payment-service` | 2 | Fake payment provider with configurable decline rate, error rate and latency | in memory |
@@ -91,8 +89,6 @@ Phase 3 adds an optional overlay beside this (section 10): every Spring service 
 | `gateway` | 2 | Spring Cloud Gateway: routes, JWT validation against the JWKS, Redis rate limiting, circuit-breaker fallbacks, signs identity tokens | its own Redis instance (rate limits, token denylist) |
 | `config-server` | 2 | Spring Cloud Config, native backend reading `config-repo/` | none |
 | `discovery` | 2 | Eureka server | none |
-| `ai-service` | 4 (planned) | Customer assistant, on-call agent, RAG ingestion, LLM cost guard, incident store | MySQL `ai` database, Elasticsearch index `runbooks` |
-| `mcp-server` | 4 (planned) | MCP server exposing read-only operations tools | none |
 
 In phase 1, `booking-service` ran alone: payment was an in-process fake behind a `PaymentGateway` interface and the user was identified by a demo header. In phase 2 the interface gained an HTTP implementation that calls `payment-service`. Only the gateway reads the user's JWT; for each routed request it signs a short-lived identity token for the one target service, and every service verifies that token and trusts nothing else. The security design is in [SECURITY.md](../SECURITY.md).
 
@@ -151,43 +147,22 @@ MySQL with Flyway migrations, one database per service.
 
 **catalog:** `venue` (id, name, city, zone ID, coordinates), `event` (id, venue, title, artist, category, start time, sale opening time, description, minimum and maximum price, image URL), `sales_daily` (event, date, tickets sold, revenue in INR).
 
-**ai (planned):** `incident` (id, alert name, status, start time, report in Markdown, root cause, confidence, token counts, cost), `llm_call` (id, agent, model, token counts, cost, cached flag, latency, created at).
-
 Seed data: venues in different time zones, events from a CSV (also used to demo the CSV import), and one flash-sale event with 500 seats.
 
-## 8. AI (phase 4, planned)
+## 8. AI (phase 4, dropped)
 
-Nothing in this section is built.
+Phase 4 was dropped on 2026-12-01. Nothing of it was built: there is no `ai-service`, no `mcp-server`, no LLM call, no embedding and no runbook index anywhere in the repository. Three reasons:
 
-All LLM calls go through one `LlmClient` in `ai-service` (a Spring AI `ChatClient` pointed at `https://openrouter.ai/api/v1`). The OpenRouter key comes from a gitignored `.env`.
+- **Spring AI needs Spring Boot 4.2.** Moving every module from 4.0.9 to 4.2 would mean redoing phase 3's tracing, because Boot 4.2 deprecates the OpenTelemetry-to-Zipkin auto-configuration (section 10).
+- **Free models are fragile.** The plan ran on OpenRouter's free list, which changes without notice and caps requests per day. A feature that works on the day of the demo and not on the next is a poor thing to show.
+- **The time goes to delivery.** Phase 5 (Kubernetes, Jenkins, the AWS guide, the demo) is what makes the platform runnable by someone else, so it came first and phase 4 was not picked up again.
 
-### 8.1 Cost guard
-- **Model ladder (cheap first):** a small free model handles routing and simple answers; a larger free model is used only for the on-call diagnosis. Model IDs live in configuration so they can be swapped when OpenRouter changes its free list.
-- **Budget:** free models allow only a small number of requests per day, so a daily request budget (a Redis counter that resets at midnight IST) is enforced. Over budget, the service returns a clear "AI budget used up for today" message, never an error.
-- **Cache:** identical normalized prompts are answered from Redis (1 hour TTL).
-- **Tracking:** every call records tokens, latency, cached flag and list-price cost (what it would cost on a paid model, from a configured price table) to `llm_call` and to Micrometer (`llm_tokens_total`, `llm_cost_usd_total`, tagged by agent and model), shown in a Grafana panel.
+What would have plugged in where, if it is ever built:
 
-### 8.2 Customer assistant: `POST /api/ai/assistant`
-- Pattern: a router and a tool-calling loop (at most 5 steps).
-- Tools: `searchEvents(query, city, maxPrice, dateFrom, dateTo)` calls catalog-service; `getSeatMap(eventId)` calls booking-service; `proposeHold(eventId, seatIds)`.
-- **Human in the loop:** `proposeHold` does not hold anything. It returns a proposal that the UI shows as a "Hold these seats?" button; only the user's click calls the real hold API.
-- Example: "concert this weekend in Delhi under 2000 rupees" leads to a search, an answer with event cards, and an optional proposed hold.
-
-### 8.3 On-call agent
-- Trigger: an Alertmanager webhook to `POST /api/ai/incidents/alert`, or a "Diagnose now" button on the Ops page.
-- Pattern: plan, gather evidence, hypothesize, self-check, report (at most 8 tool calls). It uses its tools through an MCP client connected to `mcp-server`, the same tools an external MCP client such as Claude Desktop can use.
-- Evidence tools: `queryMetrics(promql, range)`, `searchLogs(query, service, since)`, `getRecentTraces(service)`, `getOrder(id)`, and `searchRunbooks(query)` (RAG).
-- Output: an incident report in Markdown with a summary, root cause, evidence (the actual numbers and log lines), confidence, suggested fix and runbook link. It is stored in `incident` and shown on the Ops page.
-- **Chaos scenarios** used to exercise it (admin endpoints, off by default): payment latency of 3 s with 30% failures (the circuit breaker opens), a MySQL connection pool shrunk to 2 (checkout timeouts), and a Redis hold TTL cut to 10 s (a hold-expired spike). Payment chaos already exists in phase 2; the other two are planned.
-
-### 8.4 RAG
-- Corpus: `docs/runbooks/*.md` (one per failure mode, written in phase 4) and the event catalog descriptions.
-- Ingestion at startup or on demand: split by headings (about 500 tokens with 50 overlap), embed with the local ONNX model, and store in the Elasticsearch index `runbooks` (`dense_vector`, 384 dimensions, cosine).
-- Retrieval: hybrid BM25 plus kNN, combined by reciprocal rank fusion, returning the top 4 chunks with source paths cited in the report.
-
-### 8.5 MCP server
-- Spring AI MCP server with the streamable HTTP transport (for `ai-service`) and stdio (for desktop MCP clients such as Claude Desktop).
-- Tools are read-only: query metrics, search logs, recent traces, get order, list incidents, search runbooks. No chaos or write tools are exposed over MCP.
+- **Alerts.** Alertmanager already receives every alert and today emails Mailpit. A webhook receiver in a new `ai-service` would take the same alerts and write an incident report. **Alertmanager stays the endpoint:** nothing in the built system waits for an AI.
+- **Evidence.** Every log line, span and error body carries `requestId` and `traceId` (section 10). Prometheus, Zipkin and the log index have HTTP APIs that a read-only MCP server could expose as tools.
+- **Search.** Elasticsearch already runs for event search and for logs, and could hold a vector index of runbooks.
+- **The web app.** An assistant would call the existing search and seat-map endpoints, and only a user's click would place a hold.
 
 ## 9. Error handling and resilience
 
@@ -201,34 +176,45 @@ Built:
 - Kafka consumers are idempotent: they record processed message IDs and skip duplicates. Messages that keep failing go to a dead-letter topic (for example `orders.v1.audit.DLT`, one per consumer).
 - The outbox relay retries failed publishes on the next poll.
 
-Built in phase 3: the `outbox_backlog` gauge and its alert. Planned (phase 4): the AI never throws to the user, so an exhausted budget, an unavailable model or a reached step limit all return a readable fallback message.
+Built in phase 3: the `outbox_backlog` gauge and its alert.
 
 ## 10. Observability (phase 3, built)
 
-Phase 3 is an optional overlay, `compose.observability.yaml`, used on top of `compose.dev.yaml` (profile `observability`). It is for development and demos and is never part of `compose.prod.yaml`. Nothing in the product depends on it: without it the services send their metrics nowhere, ship no logs and export no spans, and a service whose Zipkin or Logstash is down drops spans and log lines and keeps serving. Its UIs are published on `127.0.0.1` only: Grafana 3000, Prometheus 9091, Zipkin 9411, Kibana 5601 and Alertmanager 9093, with Mailpit (8025) receiving the alert emails.
+Phase 3 is an optional overlay, `compose.observability.yaml`, used on top of `compose.dev.yaml` (profile `observability`). It is for development and demos and is never part of `compose.prod.yaml`. Nothing in the product depends on it: without it the services send their metrics nowhere, ship no logs and export no spans, and a service whose Zipkin or Logstash is down drops spans and log lines and keeps serving. Its UIs are published on `127.0.0.1` only: Grafana 3000, Prometheus 9091, Zipkin 9411, Kibana 5601 and Alertmanager 9093, with Mailpit (8025) receiving the alert emails. It stays Compose-only: on kind, tracing export and log shipping are off (their endpoints blank, section 11).
 
-- **Metrics:** Micrometer to Prometheus, which scrapes the six Spring services (gateway, auth, booking, catalog, payment, notification) every 5 seconds over the internal `app` network. `/actuator/prometheus` answers only to one HTTP Basic scrape user with the `metrics_password` secret; its authority, `metrics:scrape`, cannot be minted by any token. config-server and discovery are infrastructure, serve health only and are not scraped. Custom metrics: `holds_placed_total`, `holds_conflict_total{reason}`, `holds_expired_total`, `orders_confirmed_total`, `seats_oversold` (a gauge that must stay 0, refreshed every 30 s), `outbox_backlog`, `checkout_latency{outcome}` (a histogram) and `payments_total{result}`. Built in: JVM, virtual-thread pinning, HTTP, the Hikari pool, Resilience4j and the Kafka consumer. One meter filter in `common` gives `http.server.requests` eight SLO buckets (50 ms, 100 ms, 250 ms, 500 ms, 1 s, 2 s, 5 s, 10 s) so dashboards can estimate a p95. The LLM metrics of section 8.1 come with phase 4.
-- **Dashboards (Grafana, provisioned read-only from JSON in the repository, checked in CI):** Sale overview, Service health and Resilience. The AI cost dashboard comes with phase 4.
+- **Metrics:** Micrometer to Prometheus, which scrapes the six Spring services (gateway, auth, booking, catalog, payment, notification) every 5 seconds over the internal `app` network. `/actuator/prometheus` answers only to one HTTP Basic scrape user with the `metrics_password` secret; its authority, `metrics:scrape`, cannot be minted by any token. config-server and discovery are infrastructure, serve health only and are not scraped. Custom metrics: `holds_placed_total`, `holds_conflict_total{reason}`, `holds_expired_total`, `orders_confirmed_total`, `seats_oversold` (a gauge that must stay 0, refreshed every 30 s), `outbox_backlog`, `checkout_latency{outcome}` (a histogram) and `payments_total{result}`. Built in: JVM, virtual-thread pinning, HTTP, the Hikari pool, Resilience4j and the Kafka consumer. One meter filter in `common` gives `http.server.requests` eight SLO buckets (50 ms, 100 ms, 250 ms, 500 ms, 1 s, 2 s, 5 s, 10 s) so dashboards can estimate a p95.
+- **Dashboards (Grafana, provisioned read-only from JSON in the repository, checked in CI):** Sale overview, Service health and Resilience.
 - **Logs:** each service sends JSON lines (a Logback appender that never blocks and drops events when its buffer is full) to Logstash, which writes them to the existing Elasticsearch node as `logs-surge-YYYY.MM.dd`, kept 7 days, append-only. Only `traceId`, `spanId` and `requestId` are shipped from the logging context, next to `service`. Kibana has a data view and saved searches by trace ID and request ID and for errors by service.
 - **Traces:** Micrometer Tracing (OpenTelemetry bridge, W3C `traceparent`) to Zipkin, which keeps the newest 150,000 spans in memory. One trace follows a request across gateway, booking and payment and across the outbox, Kafka and RabbitMQ hops. nginx drops a client's own trace headers, so every trace starts at the gateway. Sampling is 1.0 in the overlay and is set with `SURGE_TRACING_SAMPLING`; use 0.1 for load runs.
-- **Alerts (Prometheus rules to Alertmanager to email in Mailpit):** checkout p95 above 1 s for 1 minute, payment circuit open, error rate above 5% for 2 minutes, outbox backlog above 500 for 1 minute, any oversold seat. The rules have unit tests (`promtool`) in CI. The receiver moves to phase 4's `ai-service` when it exists.
+- **Alerts (Prometheus rules to Alertmanager to email in Mailpit):** checkout p95 above 1 s for 1 minute, payment circuit open, error rate above 5% for 2 minutes, outbox backlog above 500 for 1 minute, any oversold seat. The rules have unit tests (`promtool`) in CI. The receiver is Alertmanager's email to Mailpit; no AI receiver was built (section 8).
 
 Where the build differs from the first design of this section:
 - The counter is `holds_placed_total`, not `holds_created_total`: Prometheus's client library drops a `_created` suffix (OpenMetrics reserves it for creation timestamps), so the first name was exported as `holds_total`.
 - The oversell meter is `seats_oversold`, a gauge, not the counter `seats_oversold_total`.
-- Alerts go to Alertmanager and then to Mailpit by email, not to an `ai-service`, until phase 4.
+- Alerts go to Alertmanager and then to Mailpit by email. Alertmanager stays the endpoint: phase 4 was dropped (section 8).
 - Request-ID and trace-ID linking is by the `request.id` span tag and the shipped `requestId` and `traceId` fields.
 - Known upgrade item: Boot 4.2 deprecates the OpenTelemetry-to-Zipkin auto-configuration; the exporter path is then replaced (OTLP with a collector, or Brave).
 
-## 11. Delivery (phase 5, planned)
+## 11. Delivery (phase 5, built)
 
-Today there is one parameterised service image, hardened Compose files for local, load-test and production use, and GitHub Actions CI (tests, image builds with Trivy, CodeQL, dependency scanning); see the README and [DEPLOY.md](DEPLOY.md). The planned work:
+Before phase 5 there was one parameterised service image, hardened Compose files for local, load-test and production use, and GitHub Actions CI (tests, image builds with Trivy, CodeQL, dependency scanning); see the README and [DEPLOY.md](DEPLOY.md). Phase 5 adds the same platform on a local `kind` cluster, a Jenkins pipeline, an AWS guide and a demo script. These decisions shaped it:
 
-- **Docker:** the observability overlay exists (phase 3, about 10.2 GiB with the whole stack running); an extra Compose profile for the AI stack is planned, with the full stack targeted at about 12 GB of RAM.
-- **Kubernetes:** Kustomize manifests for a local `kind` cluster: Deployments, Services, ConfigMaps and Secrets, readiness and liveness probes on actuator health groups, a horizontal pod autoscaler on booking-service, and an Ingress. Stateful infrastructure in Kubernetes stays minimal (MySQL, Redis); the rest stays in Compose for the demo.
-- **CI:** a `Jenkinsfile` that mirrors the GitHub Actions stages plus a deploy to kind, with instructions to run Jenkins locally in Docker.
-- **AWS (documented, not applied):** an EC2 free-tier setup, a slim Compose file for it, an S3 bucket for tickets through the same AWS SDK code (only the endpoint and credentials change), and least-privilege IAM notes.
-- **Demo:** a script for recording: sale opens, load test, Grafana, chaos, AI incident report, MCP from a desktop client.
+| | Decision | Why |
+|---|---|---|
+| D1 | **Everything runs inside the cluster.** Kafka, RabbitMQ and Elasticsearch move from Compose into single-replica StatefulSets. The observability overlay stays Compose-only: on kind, tracing export and log shipping are off. | Reaching Compose's internal networks from kind would mean joining containers across Docker networks and hand-kept endpoint IPs. One self-contained cluster is simpler. |
+| D2 | **No Eureka on Kubernetes.** A `kubernetes` Spring profile turns the Eureka client off, and Spring Cloud's simple discovery client maps each service name to its Kubernetes Service. `discovery` is not deployed. `config-server` is kept. | A Kubernetes Service already is a stable name for a set of pods. |
+| D3 | **No Ingress controller.** The web pod already is the nginx edge proxy, so web gets a NodePort (30080), which kind maps to `127.0.0.1:8090`. | ingress-nginx is archived (checked 2026-12-01). 8090, not 8080, so the cluster never collides with a running Compose stack. |
+| D4 | **Secrets are created by script, never rendered.** `scripts/k8s/up.sh` turns `docker/secrets/` into one Secret per workload, mounted at `/run/secrets/env` exactly as Compose mounts them. | Secrets never pass through `kubectl kustomize` output, so CI can render and validate the manifests without them. |
+| D5 | **Config files come from their one source.** ConfigMaps are Kustomize `configMapGenerator` entries pointing at the existing files under `docker/` and `config-repo/`. Rendering uses `--load-restrictor=LoadRestrictionsNone`. | No copies to drift apart. |
+| D6 | **Pod security "restricted" is enforced** on the namespace `surge`. | It allows no unsafe sysctls, so the deep accept queue (`net.core.somaxconn`) that the 10,000-buyer test needs stays a Compose-only setting. The load test is not a kind workload. |
+| D7 | **Two cluster names.** `surge` is the developer's cluster (host port 8090). `surge-ci` is the Jenkins pipeline's throwaway cluster (no host port), created in its deploy stage and deleted at the end of every run. | The Docker VM has about 11.5 GiB, so the backend tests (Testcontainers) and a running cluster must not overlap. |
+| D8 | **The booking autoscaler** scales booking-service from 1 to 3 replicas at 70 % CPU. | Only booking scales: payment and auth keep in-memory state (LEARN 7.11) and stay at one replica. |
+
+- **Docker:** the observability overlay is unchanged (phase 3, about 10.2 GiB with the whole stack running). Only one of the Compose stack, the `surge` cluster and the `surge-ci` cluster fits in the Docker VM at a time, and the scripts refuse to start a second one.
+- **Kubernetes:** Kustomize manifests in `k8s/` (a base, a `kind` overlay, the metrics-server addon and the smoke Job) and the scripts in `scripts/k8s/`. Deployments for the eight workloads, StatefulSets for the six stores, readiness and liveness probes on Spring Boot's actuator health groups with a startup probe, `readOnlyRootFilesystem` and the restricted security context on every pod, and 20 NetworkPolicies (default deny, then one rule per path that is needed). Images are built on the host, loaded with `kind load` and never pulled (`imagePullPolicy: Never`). The end-to-end smoke test runs in the cluster as a Job.
+- **CI:** a `kubernetes` job in GitHub Actions renders every kustomization and checks it with kubeconform, and the Trivy misconfiguration scan now gates the build, on the repository and on the rendered overlay. A `Jenkinsfile` runs in a local Jenkins container and mirrors CI's backend, web, image and scan stages, then deploys to `surge-ci` and runs the smoke Job there. Jenkins controls the host's Docker daemon through its socket, which is root on the host (SECURITY.md).
+- **AWS (documented, not applied):** [AWS.md](AWS.md) is a guide for one EC2 instance with a slim Compose file (`compose.aws.yaml`), an S3 bucket for tickets through the same AWS SDK code (the endpoint is blank and `S3_CREDENTIALS=instance-role` replaces the keys with the instance role), Amazon SES for mail, IMDSv2 and a least-privilege role policy.
+- **Demo:** [DEMO.md](DEMO.md) is a script for a 4 to 6 minute recording: the sale opens, the load test with Grafana, payment chaos and its alert email, one request from Kibana to Zipkin, the same platform on kind, and the Jenkins stage view.
 
 ## 12. Phases and "done when"
 
@@ -241,10 +227,10 @@ Each phase ends with CI green, the README updated, the LEARN.md sections for tha
 3. **Observability (built).** Prometheus, Alertmanager, Grafana, Logstash, Kibana, Zipkin, as the optional overlay `compose.observability.yaml`.
    *Done when:* the load test is visible live in Grafana; any request can be followed by trace ID through Kibana and Zipkin; a chaos scenario fires an alert.
    *Shown live (2026-11-30):* the 10,000-buyer test sold 500, oversold 0, with 0 errors, while the Sale overview showed holds per second rising to 26.3, orders per second to 25.6 and `seats_oversold` at 0. A request id from nginx's log found its log lines in Kibana, whose trace ID opened one Zipkin trace (gateway, booking, payment with its retry, the outbox relay, Kafka, RabbitMQ and their consumers). Payment chaos opened the circuit breaker, and the `PaymentCircuitOpen` alert reached Mailpit as an email within about 10 seconds, followed by the `RESOLVED` email after recovery. The smoke test passed 10 of 10 with and without the overlay.
-4. **AI (planned).** `ai-service`, `mcp-server`, runbooks, the assistant UI, Ops incidents.
-   *Done when:* the assistant answers the example query and proposes a hold the user confirms; the on-call agent writes a correct report for at least 2 chaos scenarios; the MCP server works from a desktop MCP client; the AI cost dashboard shows real calls; budget exhaustion is handled gracefully.
-5. **Delivery (planned).** Polished Dockerfiles, kind manifests, a Jenkinsfile, the AWS guide, the demo script.
-   *Done when:* the booking stack runs on kind; the Jenkins pipeline runs green in a local Jenkins container; the AWS guide is reviewed; the demo is recorded.
+4. **AI (dropped on 2026-12-01).** Nothing was built; section 8 says why.
+5. **Delivery (built).** kind manifests and scripts, network policies, CI gates, a Jenkinsfile, the AWS guide and the demo script.
+   *Done when:* the booking stack runs on kind; the Jenkins pipeline runs green in a local Jenkins container; the AWS guide is written and checked against AWS's own pages; the demo script is in [DEMO.md](DEMO.md) and the recording is made from it.
+   *Shown live (2026-12-01):* from nothing (`down.sh`, then `up.sh` in 66 s and `deploy.sh` in 374 s) to every Deployment available took 440 s, and the smoke Job passed 10 of 10; it also passed 10 of 10 with booking-service held at 2 replicas. A deleted `mysql-0` was Ready again after 35 to 36 s, and after restarting the node container every pod was Ready after 66 s and the smoke test passed at 97 s. The network-policy check passed all 63 probes, and the whole cluster used 6.37 GiB of the Docker VM's 11.54 GiB. The Jenkins pipeline (build #8) ended green in 13 min 40 s on a warm cache (27 min 14 s on a colder one): 1,066 backend tests with 0 failures, 11 images built and scanned clean, the manifests validated, a throwaway `surge-ci` cluster deployed, the smoke test 10 of 10, and the cluster removed afterwards. The AWS guide was not applied; the platform measured 5,631 MiB after a smoke run, which is why it picks `m7i-flex.large` (8 GiB).
 
 ## 13. Technology map
 
@@ -261,7 +247,6 @@ Each phase ends with CI green, the README updated, the LEARN.md sections for tha
 | Redis | Atomic holds (Lua), sold-seat sets, expiry sorted set, pub/sub for SSE, idempotency keys, rate limiting, token denylist | Built |
 | Elasticsearch | Event search (fuzzy, filters, geo distance) | Built |
 | Elasticsearch (logs) | `logs-surge-*`, written by Logstash, searched in Kibana (observability overlay) | Built |
-| Elasticsearch (vector store) | The RAG index | Planned |
 | RabbitMQ | The `tickets` work queue with retries and a DLQ | Built |
 | Kafka | `orders.v1` (consumed by catalog and by notification's audit log) and `catalog.v1` (catalog to booking seat inventory), with dead-letter topics | Built |
 | S3 | AWS SDK v2 against an S3-compatible store locally | Built |
@@ -269,8 +254,9 @@ Each phase ends with CI green, the README updated, the LEARN.md sections for tha
 | Microservices, API gateway, config server, Eureka, nginx | gateway, config-server, discovery, nginx | Built |
 | Circuit breaker, rate limiting | Resilience4j on payment calls and gateway routes; Redis token buckets at the gateway and on holds | Built |
 | Prometheus, Alertmanager, Grafana, Micrometer, Logstash, Kibana, Micrometer Tracing and Zipkin | Section 10 | Built (observability overlay) |
-| LLM, prompt engineering, agentic patterns, RAG, MCP, cost tracking | Section 8 | Planned |
-| Kubernetes, Jenkins, AWS EC2 | Section 11 | Planned |
+| Kubernetes (kind), Kustomize, probes, HPA, NetworkPolicies, Pod Security | Section 11 | Built |
+| Jenkins (declarative pipeline, Configuration as Code) | Section 11 | Built |
+| AWS EC2, S3, IAM, SES | [AWS.md](AWS.md) | Built (a guide, not applied) |
 
 ## 14. Testing
 
@@ -282,14 +268,13 @@ Built:
 - **Frontend:** Vitest and Testing Library for the seat map, countdown and checkout states.
 - **End to end:** the smoke test in `tools/smoke`.
 - **Observability:** unit tests for the alert rules (`promtool test rules`), the scrape user, the metric names the real scrape exports, log shipping, trace filtering and trace continuity across the outbox, and a checker for the Grafana dashboards, all in CI.
-
-Planned for phase 4: LLM calls behind an interface with a stub for tests, so the tests cover tool-call loops, step limits, budget and cache behaviour without calling OpenRouter, plus one optional live smoke test that runs only when a key is present.
+- **Delivery:** `scripts/k8s/validate.sh` renders and checks every kustomization with kubeconform (in CI), `scripts/k8s/check-network-policies.sh` proves the policies from inside the cluster (63 probes), `scripts/k8s/smoke.sh` runs the smoke test as a Job on kind, and the Jenkins pipeline runs the lot.
 
 ## 15. Risks
 
 | Risk | Mitigation |
 |---|---|
 | Scope is large | Strict phases; each is independently shippable; documentation is written per phase |
-| OpenRouter free models change or hit daily limits (phase 4) | Model IDs in configuration, a budget guard, a cache, stubbed tests |
-| Memory use of the full stack on one machine | Compose profiles; Elasticsearch heap capped; run only the profiles needed |
-| Version mismatches between Spring Boot, Spring Cloud and Spring AI (phase 4) | Pin one compatible set after checking Maven Central when the phase starts |
+| Memory use of the full stack on one machine | Compose profiles; Elasticsearch heap capped; run only the profiles needed; one of Compose, `surge` and `surge-ci` at a time, and the scripts refuse a second |
+| Jenkins controls the host's Docker daemon through its socket (root on the host) | Bound to `127.0.0.1`, no anonymous access, hardened container, for a machine you own and code you trust (SECURITY.md) |
+| The AWS guide has never been applied to a real account | It says so at the top, every AWS fact has a link and a date, and the first real run is the test |

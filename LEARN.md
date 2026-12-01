@@ -1,8 +1,8 @@
 # Surge: the learning guide
 
-This guide explains Surge from top to bottom: phase 1 (the booking core), phase 2 (the microservices platform around it) and phase 3 (observability). For every part it answers five questions: what is it, why does Surge need it, where is it in the code, how can I see it working, and what will an interviewer ask about it.
+This guide explains Surge from top to bottom: phase 1 (the booking core), phase 2 (the microservices platform around it), phase 3 (observability) and phase 5 (delivery: Kubernetes, Jenkins and AWS). For every part it answers five questions: what is it, why does Surge need it, where is it in the code, how can I see it working, and what will an interviewer ask about it.
 
-It covers only what is **built**. Things that are planned for later phases are listed in [section 6](#6-coming-in-later-phases) and are always marked as planned.
+It covers only what is **built**. Phase 4 (AI) was dropped and never built; [section 6](#6-phase-4-was-dropped) says why.
 
 How to use it:
 
@@ -57,7 +57,14 @@ Commands in this guide are written for **Git Bash** (or any bash shell) and use 
    - 5.34 [Logs: Logstash and Kibana](#534-logs-logstash-and-kibana)
    - 5.35 [Distributed tracing: Zipkin](#535-distributed-tracing-zipkin)
    - 5.36 [Alerting: Prometheus rules, Alertmanager and Mailpit](#536-alerting-prometheus-rules-alertmanager-and-mailpit)
-6. [Coming in later phases](#6-coming-in-later-phases)
+   - Phase 5:
+   - 5.37 [Kubernetes and kind](#537-kubernetes-and-kind)
+   - 5.38 [Probes and the autoscaler](#538-probes-and-the-autoscaler)
+   - 5.39 [Discovery without Eureka](#539-discovery-without-eureka)
+   - 5.40 [Pod security and network policies](#540-pod-security-and-network-policies)
+   - 5.41 [Jenkins](#541-jenkins)
+   - 5.42 [AWS](#542-aws)
+6. [Phase 4 was dropped](#6-phase-4-was-dropped)
 7. [Design decisions and trade-offs](#7-design-decisions-and-trade-offs)
 8. [Design BookMyShow: interview script](#8-design-bookmyshow-interview-script)
 9. [The numbers and how to explain them](#9-the-numbers-and-how-to-explain-them)
@@ -2197,7 +2204,7 @@ Spans for framework plumbing (Spring Security, scheduled runs) are noise that hi
 | `OutboxBacklog` | More than 500 outbox rows are waiting for 1 minute | warning |
 | `SeatsOversold` | `seats_oversold` is above 0 | critical |
 
-**Tested and delivered.** `promtool test rules` feeds each rule synthetic series and checks that it fires, and stays quiet, when it should; CI also runs `promtool check config` and `amtool check-config`. Alertmanager groups by alert name and service, waits 10 seconds before the first email so related alerts arrive together, and sends a `RESOLVED` email as well. The emails go to **Mailpit** at http://127.0.0.1:8025 (from `alerts@surge.local` to `ops@surge.local`). That is deliberate for now: phase 4's `ai-service` is planned to receive these alerts instead and write an incident report.
+**Tested and delivered.** `promtool test rules` feeds each rule synthetic series and checks that it fires, and stays quiet, when it should; CI also runs `promtool check config` and `amtool check-config`. Alertmanager groups by alert name and service, waits 10 seconds before the first email so related alerts arrive together, and sends a `RESOLVED` email as well. The emails go to **Mailpit** at http://127.0.0.1:8025 (from `alerts@surge.local` to `ops@surge.local`). Alertmanager stays the endpoint: phase 4, which would have put an `ai-service` behind it, was dropped ([section 6](#6-phase-4-was-dropped)).
 
 **`PaymentCircuitOpen` keeps firing on an idle stack.** After payment recovers, the alert stays active until checkouts happen again. Resilience4j moves a breaker from open to half-open lazily, on the first call after the 10-second wait, not on a timer. The gauge `resilience4j_circuitbreaker_state` therefore truthfully says `open` until the next checkout, which becomes a trial call. Once enough trial calls succeed the breaker closes and the alert resolves. Turning on automatic transition would let the state change by itself, but a breaker that goes open, half-open, open with nobody calling would make the alert flap, so the truthful gauge was kept.
 
@@ -2220,24 +2227,347 @@ Slowness comes in blips, and a minute filters them out. An oversold seat is a co
 **Q5. What are the weaknesses of this alerting setup?**
 Alertmanager has no authentication and anything on the overlay's network can reach it ([SECURITY.md](SECURITY.md)), the receiver is a mail catcher, not a pager, the scrape targets are static (one replica each), and nothing alerts if Prometheus itself stops.
 
+### 5.37 Kubernetes and kind
+
+**What it is.** Kubernetes runs containers for you and keeps them running. You describe what you want in YAML (this must exist, this many copies of it) and Kubernetes keeps reality matching it. The words that matter here:
+
+- A **Pod** is one or more containers that run together. It is the smallest thing Kubernetes runs, and it dies and is replaced rather than repaired.
+- A **Deployment** keeps N identical pods running and replaces them one by one when you change them. Surge's eight stateless workloads (config-server, auth, payment, catalog, booking, notification, gateway and web) are Deployments.
+- A **StatefulSet** is for pods that own data. Each pod has a fixed name (`mysql-0`) and its own **PersistentVolumeClaim**, which survives the pod. Surge's six stores (MySQL, Redis, the gateway's Redis, Kafka, RabbitMQ, Elasticsearch) are single-replica StatefulSets.
+- A **Service** gives a set of pods one stable name and address. Pods come and go and change IP; `mysql:3306` stays. The name works through the cluster's DNS.
+- A **ConfigMap** holds settings and a **Secret** holds credentials. Both are mounted into a pod as files or passed as variables.
+- A **namespace** is a folder with its own rules. Everything of Surge lives in `surge`.
+- **kind** ("Kubernetes in Docker") is a whole cluster inside one Docker container. It is free, and it is real Kubernetes, but it is a developer's tool: one node, no high availability.
+
+**Why Surge needs it.** Compose runs one copy of everything on one machine. Kubernetes adds what a real platform needs: a pod that crashes is replaced, a pod that is not ready gets no traffic, a rollout replaces pods without a gap, and one workload (booking) can have more copies when it is busy. Running the same images there also shows that the platform does not depend on Compose.
+
+**Where it is in the code.**
+
+| What | Where |
+|---|---|
+| The cluster (name `surge`, node image pinned by digest, `127.0.0.1:8090` to NodePort 30080) | [k8s/kind/cluster.yaml](k8s/kind/cluster.yaml); [cluster-ci.yaml](k8s/kind/cluster-ci.yaml) is Jenkins's `surge-ci`, with no host port |
+| The namespace and its security level | [k8s/base/namespace.yaml](k8s/base/namespace.yaml) |
+| The six stores and the two one-shot Jobs that set up Kafka and Elasticsearch | [k8s/base/stores/](k8s/base/stores/) |
+| The eight workloads and the booking autoscaler | [k8s/base/platform/](k8s/base/platform/) |
+| Mailpit and S3Mock, the image pull policy, the web NodePort | [k8s/overlays/kind/](k8s/overlays/kind/) |
+| metrics-server (for the autoscaler) | [k8s/addons/metrics-server/](k8s/addons/metrics-server/) |
+| The smoke test as a Job | [k8s/jobs/smoke/](k8s/jobs/smoke/) |
+| Create, deploy, test, delete | [scripts/k8s/](scripts/k8s/): `up.sh`, `deploy.sh`, `smoke.sh`, `down.sh`, with `lib.sh` as the one place that decides how kubectl reaches the cluster |
+
+**Kustomize: a base and an overlay.** Kustomize builds the final YAML from plain YAML plus patches, with no templating language. The **base** (`k8s/base/`) is what any cluster needs. The **overlay** (`k8s/overlays/kind/`) is the part that is only right on a laptop: Mailpit and S3Mock, `imagePullPolicy: Never`, the NodePort. Another environment would be another overlay on the same base. `kubectl kustomize k8s/overlays/kind` prints the result, and `kubectl apply -f -` applies it.
+
+**Config comes from one place (D5).** The init scripts and settings already exist as files under `docker/` and `config-repo/` for Compose. A Kustomize `configMapGenerator` points at those same files, so there is no second copy to drift. The catch is that Kustomize refuses by default to read files outside the folder that holds the `kustomization.yaml`. Surge turns that restriction off (`--load-restrictor=LoadRestrictionsNone`), and every script renders the same way and pipes the result to `kubectl apply`. The restrictor exists to stop a shared base from quietly reading arbitrary files, so the cost is trusting the repository you render. A generated ConfigMap also gets a hash in its name, so a changed file means a new ConfigMap and a rollout of the pods that use it.
+
+**Secrets are made by a script, never rendered (D4).** `scripts/k8s/up.sh` reads each file in `docker/secrets/` and creates one Secret per workload with `kubectl apply --server-side` (client-side apply would store a copy of the values in an annotation). The pod mounts it at `/run/secrets/env`, the same path as on Compose, so the services read their passwords the same way. A single file such as `booking.jwk` is mounted with `subPath`, because nesting a mount inside `/run/secrets/env` is fragile. Because secrets never pass through `kubectl kustomize`, CI renders and checks the manifests with no secrets at all. The script's output is checked for every secret value (`scripts/k8s/check-no-secrets-in.sh`).
+
+**Why two steps in `deploy.sh`.** Compose has `depends_on: service_healthy`; Kubernetes has no such thing. `deploy.sh` applies everything except the platform first (the namespace, the stores and the init Jobs), waits for it, and then applies the whole overlay. It also deletes and re-creates the two one-shot Jobs on every run, because a Job's pod template cannot be changed in place, which is what makes the script safe to run again. The images are built on the host and loaded into the node with `kind load` (about three of the four to six minutes, even when nothing changed). The pods use `imagePullPolicy: Never`, because a registry pull of `surge/booking-service` could fetch someone else's image.
+
+**Small things that bit.** Kustomize does not resolve YAML anchors across the `---` documents of one file, so labels are written out in each document. `enableServiceLinks: false` is set on every pod: a Service called `kafka` would otherwise inject `KAFKA_PORT=tcp://...` into every pod, which the Kafka client reads as its own setting. Kafka and S3Mock run as an explicit numeric user, because the images' named users cannot be verified by `runAsNonRoot`.
+
+**How to see it.** After `up.sh` and `deploy.sh` ([section 10](#10-how-to-run-everything)):
+
+```bash
+k() { kubectl --context kind-surge -n surge "$@"; }
+k get pods                              # eight Deployments' pods and six StatefulSet pods, all Ready
+k get statefulset,pvc                   # the stores and the volumes that outlive their pods
+k describe pod mysql-0 | head -40       # image, volumes, the probes, the events
+k delete pod mysql-0                    # it comes back by itself; about 35 s later it is Ready with its data
+k get svc                               # every Service name the services use: mysql, kafka, config-server, ...
+```
+
+**Interview questions.**
+
+**Q1. What is the difference between a Deployment and a StatefulSet?**
+A Deployment's pods are interchangeable: any one can be killed and replaced by a new one with a new name and no memory. A StatefulSet's pods have a fixed identity and their own volume, and are started and stopped in order, which is what a database or a broker needs. Surge's stores are StatefulSets; its services are Deployments.
+
+**Q2. Why Kustomize and not Helm?**
+Surge has one environment's differences to express, and the manifests are already plain YAML that can be read and rendered with `kubectl` alone. Kustomize patches that YAML; Helm would add a template language and a chart for no gain here. The trade-off is that Kustomize has no real loops or conditions.
+
+**Q3. Why are the Secrets not in the manifests?**
+Anything in the manifests is in Git and in CI logs. The values live in files that are generated on your machine and never committed, and a script turns them into Secrets. As a bonus, CI can validate every manifest without having a single secret.
+
+**Q4. What does a Service do that a pod IP does not?**
+A pod's IP changes every time the pod is replaced. A Service has a fixed name and address and sends traffic only to pods that are Ready, so callers need neither a registry nor to know how many pods exist.
+
+**Q5. Why not use a managed Kubernetes cluster?**
+Cost, and the point of the exercise. kind is real Kubernetes with the same API, free and throwaway, so everything built here (manifests, probes, policies, scripts) would apply to a managed cluster. What would change is the overlay: a real Ingress with TLS, managed stores instead of single-replica StatefulSets, and registry images instead of `kind load`.
+
+### 5.38 Probes and the autoscaler
+
+**What it is.** Kubernetes asks each container three questions. The **startup probe** asks "have you finished starting?" and holds back the other two until the answer is yes. The **liveness probe** asks "are you stuck?" and restarts the container if not. The **readiness probe** asks "can you take traffic right now?" and removes the pod from its Service while the answer is no, without restarting it. The **Horizontal Pod Autoscaler** (HPA) watches a metric and changes the number of replicas.
+
+**Why Surge needs it.** A JVM takes a minute or more to start. Without a startup probe, a liveness probe that fires too early kills it in a loop. Without a readiness probe, the gateway would send requests to a booking pod that is still starting. And booking is the one service that gets hot when a sale opens, so it is the one that scales.
+
+**Where it is in the code.**
+
+| What | Where |
+|---|---|
+| Probes of every Spring service | the `startupProbe`, `livenessProbe` and `readinessProbe` of each file in [k8s/base/platform/](k8s/base/platform/), for example [booking-service.yaml](k8s/base/platform/booking-service.yaml) |
+| web's probe (`/healthz`) | [web.yaml](k8s/base/platform/web.yaml) |
+| The autoscaler | [booking-hpa.yaml](k8s/base/platform/booking-hpa.yaml) |
+| Where the numbers come from | [k8s/addons/metrics-server/](k8s/addons/metrics-server/) (v0.9.1, vendored, image pinned by digest) |
+| Waiting for config-server | the `wait-for-config-server` init container in each Spring service |
+
+**Spring Boot's health groups.** When Spring Boot finds that it runs on Kubernetes (the `KUBERNETES_SERVICE_HOST` variable), it turns on two health groups by itself: `/actuator/health/liveness` (is the application itself broken?) and `/actuator/health/readiness` (can it serve?). Readiness goes down while the application is starting or shutting down, so a rolling update does not drop requests. Surge's pods use exactly these paths. The startup probe calls the liveness path every 5 seconds and allows 60 failures, so a cold JVM gets up to 5 minutes; after that, the liveness probe takes over (every 10 seconds, 3 failures). Readiness checks every 5 seconds.
+
+**An init container that waits.** Compose's `depends_on: config-server: service_healthy` has no Kubernetes equivalent, and the first attempt to do without it failed: every service started at once, the config import is optional, so a service that started before config-server ran without the `kubernetes` profile's settings and the gateway answered `503 No servers available for service: booking-service` for ever. Three changes fixed it. Each Spring service has an init container that loops until `config-server`'s readiness answers `UP` (a bash `/dev/tcp` probe, using the service's own image). `SPRING_CLOUD_CONFIG_FAIL_FAST=true` makes a missing config server fail the start instead of running without config. And `deploy.sh` applies in two steps ([section 5.37](#537-kubernetes-and-kind)).
+
+**metrics-server and the HPA arithmetic.** metrics-server reads each pod's CPU from the kubelet and serves it to `kubectl top` and to the HPA. On kind the kubelet's certificate is not one metrics-server trusts, so the addon adds `--kubelet-insecure-tls` (acceptable on a local cluster, wrong on a real one). The HPA compares a pod's CPU use with its **request** (250m for booking), not its limit, and averages across pods:
+
+```text
+desiredReplicas = ceil( currentReplicas x currentUtilisation / targetUtilisation )
+example, measured on a fresh cluster: 1 pod at 74 % of its request, target 70 %
+  ceil( 1 x 74 / 70 ) = ceil( 1.06 ) = 2
+```
+
+It is limited to 1 to 3 replicas at a 70 % target (D8). A JVM warming up uses a lot of CPU for a minute, so booking showed `74%/70%` 63 seconds after a fresh deploy and `14%/70%` at 88 seconds, and the HPA scaled it to 2 during a smoke run and back to 1 after about 5 minutes (scale-down waits so that a brief dip does not remove a pod). An idle booking pod uses about 14 to 20 % of its request. Booking's Deployment has no `replicas` field on purpose: if it had one, every `kubectl apply` would reset the count the HPA chose.
+
+**Only booking scales.** payment-service keeps its payments in memory and auth keeps its login throttle in memory ([section 7.11](#711-known-limits-of-phase-2)). A second copy would not share that state, so they stay at one replica. Booking's own state is in MySQL, Redis and the brokers, so extra copies are safe. The one thing that is per copy is booking's payment **circuit breaker** ([section 7.14](#714-known-limits-of-phase-5)).
+
+**How to see it.**
+
+```bash
+k get hpa -w                                  # booking-service  cpu: 14%/70%  1  3  1
+k top pods                                    # CPU and memory per pod (metrics-server)
+k describe pod booking-service-<id> | grep -A8 "Liveness\|Readiness\|Startup"
+bash scripts/k8s/smoke.sh && k get hpa        # during a run the percentage rises; REPLICAS may go to 2
+```
+
+**Interview questions.**
+
+**Q1. Liveness or readiness: which one should a database outage fail?**
+Readiness. If booking cannot reach MySQL, restarting booking does not fix MySQL, and a liveness failure would restart every pod at the same time and make the outage longer. Readiness takes the pods out of rotation and brings them back by themselves.
+
+**Q2. Why a startup probe when there is a liveness probe?**
+Liveness would have to be lenient enough for the slowest start, which makes it slow to notice a real hang later. The startup probe allows a long start once and then hands over to a strict liveness probe.
+
+**Q3. Why does the HPA measure against the request, not the limit?**
+Utilisation is defined as use divided by request, so the request is the number the scheduler also uses to place pods. Setting a request that is too low makes the HPA scale early (booking's 250m is small for a warming JVM); too high and it never scales.
+
+**Q4. What happens to in-flight requests when a pod is removed?**
+Kubernetes marks the pod terminating, takes it out of its Service and sends SIGTERM; the readiness group goes down so Spring finishes the requests it has. A load balancer that already has connections open to it (the gateway's keep-alive connections) can still send some, which is why a rolling update needs readiness and a grace period.
+
+**Q5. Why not autoscale payment as well?**
+Because it is not stateless. It keeps payments in memory, so a second copy would not know the first one's payments (refunds and reconciliation would be wrong). Scaling needs that state to move to Redis or a database first.
+
+### 5.39 Discovery without Eureka
+
+**What it is.** On Compose, services find each other through Eureka, a registry where each service registers its address and callers ask for a name. Kubernetes already does this: a Service gives each workload one stable DNS name, and kube-proxy spreads connections over its ready pods. Running Eureka as well would be a second registry for the same job. On kind (D2) Eureka is off.
+
+**Why Surge needs it.** The gateway routes to `lb://booking-service` and booking calls `http://payment-service`. Spring's load balancer turns such a name into an address through a `DiscoveryClient`. The code and the routes should not change between Compose and Kubernetes. So the same names are resolved a different way.
+
+**Where it is in the code.**
+
+| What | Where |
+|---|---|
+| The `kubernetes` profile: Eureka off, five fixed instances | [config-repo/application-kubernetes.yml](config-repo/application-kubernetes.yml), served by config-server to every service started with that profile |
+| The profile and `EUREKA_CLIENT_ENABLED=false` for every pod | the `spring-common` ConfigMap in [k8s/base/kustomization.yaml](k8s/base/kustomization.yaml) |
+| Why a missing Eureka does not stop a service from starting | [StoreCredentials](common/src/main/java/dev/surge/common/security/StoreCredentials.java) |
+| Tests | [ConfigServerTest](config-server/src/test/java/dev/surge/config/ConfigServerTest.java), [KubernetesDiscoveryRoutingTest](gateway/src/test/java/dev/surge/gateway/KubernetesDiscoveryRoutingTest.java), [PaymentSimpleDiscoveryTest](booking-service/src/test/java/dev/surge/booking/payment/PaymentSimpleDiscoveryTest.java) |
+
+**How it works.** The profile file sets `eureka.client.enabled: false` and lists, for each service, one instance with a fixed URI (`booking-service: http://booking-service:8081`). Spring Cloud's **simple discovery client** serves exactly that list, so `lb://booking-service` resolves to the Kubernetes Service `booking-service`, whose DNS name the cluster resolves. Each pod also sets `EUREKA_CLIENT_ENABLED=false` in its own environment, because the start-up credential check runs before the config server's file arrives. The `discovery` module is not deployed on kind, and so there is no Eureka password in the Secrets. `config-server` is kept: the services still read their settings from it.
+
+**What it costs.** Eureka registers every instance, and the load balancer in each caller spreads requests over all of them. With the simple client there is one entry per service, the Service's name, so spreading is done by kube-proxy per **connection**, not per request. The gateway holds keep-alive connections, so a quiet gateway can stay on one booking pod. That is fine for correctness, and it is why `smoke.sh` can pin its run to one replica ([section 7.14](#714-known-limits-of-phase-5)). It also fixes SECURITY's Eureka risk N2 for good on Kubernetes: nothing registers, so there is nothing to impersonate.
+
+**How to see it.**
+
+```bash
+k get svc                                                       # the names the services use
+k get deploy | grep -c discovery                              # prints 0: there is no Eureka server
+curl -s http://localhost:8090/api/catalog/events | head -c 200  # gateway -> catalog through the simple discovery entry
+```
+
+**Interview questions.**
+
+**Q1. Why is Eureka not needed on Kubernetes?**
+Because the cluster's Service objects and DNS already do registration and lookup, and the kubelet's probes already decide which pods are in the list. Keeping Eureka would run two sources of truth that can disagree.
+
+**Q2. What do you lose?**
+Per-request client-side balancing, and Eureka's metadata. The spreading is per connection by kube-proxy. If you need per-request balancing (gRPC, HTTP/2), you use a headless Service or a service mesh.
+
+**Q3. How do the same routes work in both worlds?**
+The routes name services (`lb://booking-service`), not addresses. Which `DiscoveryClient` answers is a profile decision, so one image and one set of routes run on Compose (Eureka) and on Kubernetes (the fixed list).
+
+**Q4. What goes wrong if config-server is not up when a service starts?**
+The config import is optional, so the service starts without the profile's settings and then cannot find anyone. Surge makes that fail fast, and waits for config-server in an init container.
+
+**Q5. Does this change the security model?**
+It removes one thing, the shared Eureka credential. The gateway's identity tokens, which are what authorise a request between services, are unchanged.
+
+### 5.40 Pod security and network policies
+
+**What it is.** Two built-in controls make a compromised container less useful. **Pod Security Admission** is a gate in the API server: a namespace labelled with a level refuses any pod that breaks that level. **Restricted** is the strictest: no privileged containers, no root, no privilege escalation, all capabilities dropped, a seccomp profile set. A **NetworkPolicy** says which pods may talk to which. Once any policy selects a pod, everything not allowed is denied.
+
+**Why Surge needs it.** Compose gave each store its own network so that booking cannot reach Elasticsearch. A Kubernetes cluster has one flat network by default: any pod can open a connection to any other. Without policies, a compromised web pod could reach MySQL. The policies put Compose's separation back, and Pod Security makes the container hardening (`read_only`, dropped capabilities, no-new-privileges) something the cluster enforces rather than something each manifest remembers.
+
+**Where it is in the code.**
+
+| What | Where |
+|---|---|
+| `enforce`, `warn` and `audit` of `restricted` on the namespace | [k8s/base/namespace.yaml](k8s/base/namespace.yaml) |
+| The securityContext of every pod | each file in [k8s/base/platform/](k8s/base/platform/) and [stores/](k8s/base/stores/) |
+| The 20 policies | [k8s/base/network-policies/](k8s/base/network-policies/) |
+| The proof, from inside the cluster | [scripts/k8s/check-network-policies.sh](scripts/k8s/check-network-policies.sh) |
+| The CI gate on the manifests | `security.yml` (Trivy misconfiguration scan on the repository and on the rendered overlay) and `ci.yml` (kubeconform) |
+
+**Pod Security "restricted" (D6).** Every pod sets `runAsNonRoot`, `allowPrivilegeEscalation: false`, `capabilities: drop: [ALL]`, `seccompProfile: RuntimeDefault` and `readOnlyRootFilesystem: true` (writes go to an `emptyDir` or a volume), has CPU and memory requests and limits, and sets `automountServiceAccountToken: false` so no pod holds a token for the Kubernetes API. The namespace enforces the level, so a pod that breaks it is refused: trying to start a privileged pod gave `violates PodSecurity "restricted:v1.37": privileged`, and no pod was created. A consequence: restricted allows only a short list of safe sysctls, and `net.core.somaxconn`, the accept queue the 10,000-buyer test needs, is not on it. So that tuning stays on Compose and the load test is not a kind workload.
+
+**The policies.** The set starts by denying all ingress and egress for every pod in the namespace, then allows each path that is needed:
+
+| Policy | Allows |
+|---|---|
+| default deny | nothing (the starting point) |
+| DNS egress | every pod to the cluster DNS (UDP and TCP 53) |
+| in-namespace egress | every pod to any pod in `surge`; who may be *reached* is decided by the ingress policies below |
+| external egress | only auth-service and notification-service may leave the cluster (SMTP, S3) |
+| web ingress | anyone, on 8080 (the one published way in) |
+| gateway ingress | web only, on 8085 |
+| config-server ingress | the six Spring services, on 8888 |
+| auth, booking, catalog ingress | gateway and notification-service |
+| notification ingress | gateway only |
+| payment ingress | gateway (admin chaos) and booking-service |
+| MySQL ingress | auth, catalog, booking and notification, on 3306 |
+| Redis ingress | booking only, on 6379; the gateway's Redis: the gateway only |
+| Kafka ingress | catalog, booking and notification (and the setup Job), on 9092 |
+| RabbitMQ ingress | booking and notification, on 5672 only (the management port is not opened) |
+| Elasticsearch ingress | catalog (and the setup Job), on 9200 |
+| Mailpit ingress | auth and notification on 1025; the smoke Job on 8025 |
+| S3Mock ingress | notification only, on 9090 |
+
+A policy selects pods by the label `app.kubernetes.io/name`, which is why every workload carries it. The two setup Jobs carry labels of their own names so the policies can name them.
+
+**How it was proved.** `check-network-policies.sh` starts short-lived busybox pods that wear the label of the workload they stand in for and tries to open a connection (`nc -z`). It is run before and after the policies: before them, 30 checks passed and 33 failed (every "must be closed" check was open); after, `all 63 checks passed`. The four required cases: (a) an unlabelled pod reaches nothing, (b) but reaches web, (c) the gateway, which holds the signing key, cannot reach the internet, MySQL or booking's Redis but reaches its own Redis and auth, (d) booking reaches MySQL, Redis, Kafka, RabbitMQ, payment and config-server but not Elasticsearch, the gateway's Redis or the internet. Then every other workload, one by one. It takes about two minutes and must not run during a smoke run: a probe pod wearing a workload's label can briefly match that workload's Service.
+
+**Honest limits.** kind's network plugin (kindnet) enforces policies, but it learns a new pod's address about a second after the pod starts, and until then lets its traffic through (a connection made at once got out to the internet; one made a second later was blocked). A pod's first second is unfiltered, which is why the probe waits 3 seconds before testing. And the external-egress rule excludes only the pod and service ranges, so auth and notification can also reach the kind node's Docker network (172.18.0.0/16: the API server's port 6443, NodePorts, the kubelet). No service-account token is mounted, so the API server is not usable from there, but a real cluster would also exclude its node range.
+
+**How to see it.**
+
+```bash
+bash scripts/k8s/check-network-policies.sh                     # one line per probe, then "all 63 checks passed"
+k get networkpolicy                                            # the 20 policies
+k run psa-check --image=busybox:1.37.0 --overrides='{"spec":{"containers":[{"name":"x","image":"busybox:1.37.0","securityContext":{"privileged":true}}]}}'
+                                                               # Forbidden: violates PodSecurity "restricted:v1.37": privileged
+docker exec surge-control-plane nft list table inet kindnet-network-policies   # what kindnet actually enforces
+```
+
+**Interview questions.**
+
+**Q1. Why "default deny" first?**
+Because allow-lists are safe to read: whatever is not written is not allowed. With no policy a pod is open to everyone. The moment one policy selects it, only what policies allow gets through, so a default-deny policy that selects every pod turns the whole namespace into an allow-list.
+
+**Q2. Is a NetworkPolicy enough on its own?**
+No, and not on every cluster: the network plugin has to enforce it (kindnet does, a plain bridge plugin may not). It stops lateral movement, not an attacker who is allowed in. It does not replace the identity checks between services ([section 5.31](#531-security)). That layered approach is the zero-trust design: the network and the signed token must both agree.
+
+**Q3. What does `readOnlyRootFilesystem` buy you?**
+A compromised process cannot drop a binary or edit a config on disk. The cost is that every place the application writes must be a volume, which is useful: it lists exactly what the process writes (`/tmp`, the audit log, store data).
+
+**Q4. Why is the load test not run on kind?**
+Restricted Pod Security forbids the sysctl that deepens the accept queue, and the 10,000-buyer burst needs it. The honest answer is a deliberate trade: the strictest level for the cluster, the tuning stays where the load test runs.
+
+**Q5. How would you prove a policy works?**
+By trying the connection that should fail, from a pod that looks like the one that would try it. A policy that has never been seen to block anything is not tested. Surge's red run (33 of 63 checks failing before the policies) is that evidence.
+
+### 5.41 Jenkins
+
+**What it is.** Jenkins is a build server. A **declarative pipeline** is a `Jenkinsfile` in the repository: stages that run in order, each with steps, options and a `post` section that runs whatever the result. A stage can run in a **Docker agent**, a throwaway container (here the Maven image) so the build does not depend on what is installed on the server. **Configuration as Code (JCasC)** describes Jenkins itself (users, security, the job) in a YAML file, so a new Jenkins needs no clicking.
+
+**Why Surge needs it.** GitHub Actions already builds and tests every push. The Jenkins pipeline runs the same checks locally and then does what the hosted CI cannot: it deploys the images it just built to a Kubernetes cluster and runs the end-to-end test there. It is also the piece of delivery that shows a pipeline written as code.
+
+**Where it is in the code.**
+
+| What | Where |
+|---|---|
+| The pipeline (8 stages and the cleanup) | [Jenkinsfile](Jenkinsfile) |
+| The container: no capabilities, read-only root, memory and pid limits, `127.0.0.1:8091` only | [compose.jenkins.yaml](compose.jenkins.yaml) |
+| The image: pinned base, checksummed Docker CLI, buildx, kubectl and kind | [tools/jenkins/Dockerfile](tools/jenkins/Dockerfile) |
+| Pinned plugins | [tools/jenkins/plugins.txt](tools/jenkins/plugins.txt) |
+| Users, security and the `surge` job | [tools/jenkins/casc.yaml](tools/jenkins/casc.yaml) |
+| The password | `docker/secrets/jenkins_admin_password`, written by `docker/gen-secrets.sh` |
+
+**The stages.** Preflight (checks the tools, and refuses if the Compose stack or another kind cluster is running); Backend (`mvn verify` in the Maven image, JUnit results collected); Web (`npm ci`, Vitest, the build and the dashboard checks in the node image `web/Dockerfile` uses); Images (the same 11 images as `ci.yml`); Image scan (Trivy on each, HIGH and CRITICAL with a fix, no ignore file); Kubernetes manifests (`validate.sh`); Deploy to kind (`up.sh` then `deploy.sh` on `surge-ci`); Smoke on kind (`smoke.sh`). The `post` section always runs `down.sh` and removes the build's images. The header of the Jenkinsfile lists what is deliberately left to GitHub Actions (the Compose checks, CodeQL, OSV and the repository scans), because they need no cluster.
+
+**Testcontainers through the socket.** The Backend stage's tests start real MySQL, Kafka and Elasticsearch containers. The Maven agent has no Docker of its own, so it gets the host's Docker socket (`-v /var/run/docker.sock`, plus the socket's group), and Testcontainers starts those containers on the host's daemon, next to the agent, not inside it. The same socket lets the Jenkins container build the images and create the kind cluster.
+
+**The socket is root on the host.** Whoever can talk to the Docker daemon can start a container with the host's file system mounted, so a Jenkins job that can use the socket controls the machine. That is not a bug to fix but a property to state: Jenkins is bound to `127.0.0.1`, anonymous users can read nothing, the agent port is off, the container drops all capabilities, and it is documented as "your own machine, code you trust" ([SECURITY.md](SECURITY.md)). One more consequence: the Docker agents of a stage inherit all of the controller's mounts, including the read-only secrets, so the pipeline sets `SURGE_SECRETS_DIR` only in the deploy stage (a first version set it for the whole pipeline and the backend tests, which read a variable of the same name, treated the secrets directory as their own).
+
+**Why the cluster is throwaway (D7).** The Docker VM has about 11.5 GiB. The backend tests start many containers and a cluster needs 6 GiB, so they must not overlap. The deploy stage therefore starts only after the backend stage has finished, builds a cluster named `surge-ci` with no host port (so it never clashes with the developer's `surge` on 8090), and deletes it at the end of every run, passed or failed. The developer's cluster must be deleted first, which preflight enforces.
+
+**Reaching the cluster from inside Jenkins.** kind publishes the API server only on the host's `127.0.0.1`, which is not the Jenkins container's loopback. With `SURGE_KIND_INTERNAL=1`, `lib.sh` joins the container to the Docker network `kind` and uses `kind get kubeconfig --internal`, which names the node container instead. Every kubectl call already goes through one function, so that was a change in one place.
+
+**Numbers.** The final build (#8) took 13 min 40 s warm and 27 min 14 s on a colder run (build #4); 1,066 backend tests and the 10 smoke checks passed in both ([section 9](#phase-5-the-delivery-checks-and-the-numbers)).
+
+**How to see it.** [Section 10](#10-how-to-run-everything) has the commands. Open http://127.0.0.1:8091, sign in as `admin`, open the job `surge` and **Build Now**. The stage view shows each stage's time, and **Console Output** the log. After the build, `kind get clusters` prints `No kind clusters found.`
+
+**Interview questions.**
+
+**Q1. Declarative or scripted pipeline?**
+Declarative: a fixed structure (stages, options, post) that Jenkins can validate before it runs (`Jenkinsfile successfully validated`), at the cost of some flexibility. A scripted pipeline is Groovy all the way down, harder to read and to lint.
+
+**Q2. Why Docker agents?**
+The build gets exactly the tools it names: the Maven image Surge's own Dockerfile builds with. The Jenkins image itself stays small and does not need a JDK 25 or Node.
+
+**Q3. Is mounting the Docker socket safe?**
+It is not a sandbox: it is root on the host. It is acceptable on a developer's own machine for code you wrote, and not acceptable on a shared build server. The alternatives (a rootless Docker-in-Docker, or a remote builder) cost more setup, and Testcontainers needs a daemon either way.
+
+**Q4. Why does the pipeline create its own cluster instead of using the developer's?**
+So a build never depends on or damages someone's running cluster, and so a failed build leaves nothing behind. Because memory is limited, only one cluster exists at a time.
+
+**Q5. How do you keep secrets out of the Jenkins log?**
+The password files are mounted read-only and passed by path, never printed or put in an environment variable of the pipeline. The scripts never echo a value, and `check-no-secrets-in.sh` was run over the consoles of builds #4, #7 and #8 and found none.
+
+### 5.42 AWS
+
+**What it is.** [docs/AWS.md](docs/AWS.md) is a guide to running Surge on one AWS EC2 instance: which free-tier instance fits, a security group and an Elastic IP, a role for S3, a bucket, Amazon SES for mail, a slim Compose file, and how to tear it all down. It is **documentation, not applied**: nobody has run it on a real account, and it says so at the top.
+
+**Why Surge needs it.** A project that only runs on a laptop leaves the question "and in the cloud?" open. The guide answers it with the least change: the same Compose stack as [DEPLOY.md](docs/DEPLOY.md), with only the AWS-specific parts swapped.
+
+**Where it is in the code.**
+
+| What | Where |
+|---|---|
+| The guide | [docs/AWS.md](docs/AWS.md) |
+| The overlay: no Mailpit or S3Mock, no S3 keys | [compose.aws.yaml](compose.aws.yaml) |
+| The role's permissions and the bucket's TLS-only policy | [docs/aws/instance-role-policy.json](docs/aws/instance-role-policy.json), [docs/aws/bucket-policy.json](docs/aws/bucket-policy.json) |
+| `S3_CREDENTIALS=static` or `instance-role` | [S3Config](notification-service/src/main/java/dev/surge/notification/config/S3Config.java), tested in `S3SettingsTest` |
+
+**Instance role, not access keys.** The notification service writes ticket PDFs to S3. With keys, a secret has to live on the server's disk and be rotated. With an **instance role**, the instance itself is the identity: the AWS SDK asks the instance metadata service for short-lived credentials that AWS rotates. The only code change is a setting: `S3_CREDENTIALS=instance-role` makes the SDK use its default credential chain, the endpoint is left blank (so the SDK uses real AWS over HTTPS), and the production guards still refuse a plain-HTTP endpoint. Nothing else in the service changed.
+
+**IMDSv2.** The metadata service is reachable by anything on the instance, so a bug that makes a server fetch a URL (SSRF) could steal the role's credentials. IMDSv2 requires a session token fetched with a `PUT`, which such a bug usually cannot make. The catch for containers: the token response has a hop limit of 1, and a container is one hop behind the instance, so it cannot receive it. The guide sets `--http-tokens required --http-put-response-hop-limit 2`.
+
+**Least privilege, with a reason for each line.** The role's policy has two statements: `s3:PutObject` and `s3:GetObject` on `arn:aws:s3:::BUCKET/tickets/*` (the only place the service writes and reads), and `s3:ListBucket` on the bucket itself. `ListBucket` is there for two reasons the code needs: the start-up check (`HeadBucket`, which needs `s3:ListBucket`, would fail the start with a 403), and a missing ticket (S3 answers 404 for a missing key only if the caller can list the bucket, and 403 otherwise, which would look like an error instead of "no PDF yet"). There is no `CreateBucket` and no `*`: the operator creates the bucket. The bucket has Block Public Access on, versioning on, SSE-S3 encryption (the default since January 2023) and a policy that denies any request not using TLS.
+
+**What fits in the free tier.** AWS now gives new accounts USD 100 in credits (and up to USD 100 more) for 6 months, not 750 hours a month. The platform without the observability overlay measured 5,631 MiB of containers after a smoke run (Mailpit and S3Mock subtracted, since AWS replaces them), while the sum of the Compose memory limits is 12,288 MiB. So `t3.small` (2 GiB) and `c7i-flex.large` (4 GiB) do not fit and `m7i-flex.large` (8 GiB) does, with about 2.5 GiB left. The load test does not belong on it.
+
+**How to see it.** Nothing to run: read the guide. The checks that exist are local: `docker compose -f compose.yaml -f compose.prod.yaml -f compose.aws.yaml --profile core --profile platform config -q` renders the overlay, and `S3SettingsTest` covers the new setting.
+
+**Interview questions.**
+
+**Q1. Why a role and not an IAM user with keys?**
+Keys are long-lived secrets that can leak and must be rotated. A role gives short-lived credentials that the platform rotates, and the instance is the only place they work from.
+
+**Q2. What is the risk of IMDSv1 and what does v2 change?**
+v1 answers a plain GET, so any request-forgery bug can read the credentials. v2 needs a PUT first to get a token, which request-forgery bugs usually cannot send, and the token response stops after one hop by default, which blocks the simple attack.
+
+**Q3. Why does a least-privilege policy still list the bucket?**
+Because the code does two things only that permission allows. Writing the policy from what the code calls, not from a guess, is the exercise: a policy that omits it would fail at start-up.
+
+**Q4. Why is the guide labelled "not applied"?**
+Because it is. Every AWS fact in it is from AWS's own pages with a link and a date, and the local parts were checked, but a guide nobody has followed will have errors. Saying so is more useful to the next reader than a confident page that is wrong.
+
+**Q5. How would you size this properly?**
+Measure it. The number here (5,631 MiB after a smoke run) is a measurement of the platform at rest, not of a sale; a load run needs more, so the real answer comes from running the load test on the chosen instance type and watching memory.
+
 ---
 
-## 6. Coming in later phases
+## 6. Phase 4 was dropped
 
-Phases 4 and 5 are not built yet. They are designed in [docs/DESIGN.md](docs/DESIGN.md), and this guide will grow a section for each piece as it lands. (Phase 3, observability, is built: sections [5.32](#532-prometheus-and-micrometer) to [5.36](#536-alerting-prometheus-rules-alertmanager-and-mailpit).)
+Nothing is coming: phases 1, 2, 3 and 5 are built, and phase 4 (an AI customer assistant, an AI on-call agent that diagnoses incidents from metrics, logs and traces, RAG over runbooks and an MCP server) was dropped on 2026-12-01. No line of it was written. Three reasons, in [docs/DESIGN.md section 8](docs/DESIGN.md#8-ai-phase-4-dropped):
 
-| Technology | Phase | Planned role |
-|---|---|---|
-| LLM, RAG, MCP, agents | 4 | Customer assistant, an AI on-call agent that diagnoses incidents, RAG over runbooks, an MCP server |
-| Kubernetes (kind), Jenkins, AWS EC2/S3 | 5 | Deployment manifests, a pipeline, a cloud guide and a recorded demo |
+- Spring AI needs Spring Boot 4.2, and moving to it would mean redoing phase 3's tracing, because Boot 4.2 deprecates the OpenTelemetry-to-Zipkin auto-configuration ([section 5.35](#535-distributed-tracing-zipkin)).
+- The plan relied on free hosted models, whose list and daily limits change without notice.
+- The time went to delivery (Kubernetes, Jenkins, the AWS guide, the demo), which is what lets someone else run the platform.
 
-Phase 3 leaves the seams phase 4 plugs into:
-
-- Alertmanager already receives every alert; today it emails Mailpit, and phase 4's `ai-service` is planned to take that over and write the incident report.
-- Every log line, trace span and error body carries ids that tie one request together (`requestId`, `traceId`), which is what an agent diagnosing an incident needs to read.
-- Prometheus, Zipkin and the log index have HTTP APIs an MCP server can expose as read-only tools.
-- Elasticsearch already runs for search and logs; phase 4 would use it as a vector store.
-- Eureka and Docker Compose would give way to Kubernetes services and manifests in phase 5.
+What phase 3 left is still there and is useful on its own: Alertmanager receives every alert (it emails Mailpit), and every log line, span and error body carries the ids (`requestId`, `traceId`) that tie one request together.
 
 ## 7. Design decisions and trade-offs
 
@@ -2364,7 +2694,7 @@ What phase 3 states about itself. None of it stops the sale or the observability
 - **One replica per service.** Prometheus has static scrape targets, one per service, so a second instance of a service would not be scraped.
 - **Kibana finds only requests that logged.** A clean checkout writes no log line, so Zipkin's `request.id` tag is the way to find any traced request. A per-request access log was not added: it would be about 100,000 lines per load run into the Elasticsearch that catalog search depends on.
 - **`PaymentCircuitOpen` stays firing on an idle stack** until the next checkout, because Resilience4j moves to half-open lazily ([section 5.36](#536-alerting-prometheus-rules-alertmanager-and-mailpit)).
-- **Alert emails go to Mailpit.** Phase 4's `ai-service` is planned to receive them.
+- **Alert emails go to Mailpit.** Alertmanager stays the endpoint; phase 4 was dropped ([section 6](#6-phase-4-was-dropped)).
 - **The Zipkin exporter path is on its way out.** Boot 4.2 deprecates the OpenTelemetry-to-Zipkin auto-configuration ([section 5.35](#535-distributed-tracing-zipkin)).
 
 Known follow-ups, found while building and checking phase 3 and left for later:
@@ -2375,6 +2705,22 @@ Known follow-ups, found while building and checking phase 3 and left for later:
 - **`kibana-init` restart-loops on a persistent import failure.** It restarts until its import works, so a broken saved-objects file shows as a container that is restarting and not healthy, which is arguably clearer than a one-shot that exited, but it is noisier.
 - **The Kafka lag panel.** `kafka_consumer_fetch_manager_records_lag_max` is NaN for an idle consumer, so the panel shows `records_lag` (the current lag), which is always a number. Kafka's client also exports every topic twice, as `orders.v1` and `orders_v1`.
 - **The gateway's circuit-breaker and bulkhead metrics appear after its first routed request**, so those panels are empty right after a gateway restart. booking's `payment` breaker is created at start-up and is always there. The gateway also logs one warning at start that Spring Cloud Gateway's route-level client meter clashes with the WebClient's (different tag keys); those route client metrics are not exported, and no dashboard uses them.
+
+### 7.14 Known limits of phase 5
+
+What phase 5 states about itself. None of it stops the platform or the pipeline from working.
+
+- **The payment circuit breaker is per booking replica.** The autoscaler (D8) can run booking at 1 to 3 replicas, and each replica keeps its own breaker. The gateway reaches booking through one Service, which spreads connections, so with two replicas one may have its payment circuit open while the other does not. The smoke test's payment check assumes one breaker, and it failed intermittently at 2 replicas (2 failures in about 14 runs: a first failing checkout that took 35 ms instead of over 1,000 ms, and a seventh that took 646 ms instead of failing fast under 300 ms). So `smoke.sh` sets `sessionAffinity: ClientIP` on booking's Service for its own run, restarts the gateway first when booking has more than one replica (about 40 to 60 s), and puts the Service back afterwards. With the pin, 10 runs at 2 replicas and 10 at 1 all passed. A permanent pin would send all of the gateway's traffic to one replica and make the autoscaler pointless. The real fix is to share the state, as for payment and auth below.
+- **payment and auth stay at one replica.** They keep state in memory ([section 7.11](#711-known-limits-of-phase-2)); only booking scales.
+- **The stores are single-replica StatefulSets (D1).** No replication, no failover. A deleted `mysql-0` came back with its data after 35 to 36 seconds, but nothing serves requests meanwhile.
+- **The load test and the observability overlay are not kind workloads.** Restricted Pod Security allows no sysctls, so the deep accept queue the 10,000-buyer test needs stays a Compose setting (D6); on kind tracing export and log shipping are off (D1). Tomcat's accept queue stays at the 1,000 of `application.yml`, and the gateway and booking get less direct memory than on Compose (heap and direct memory stay under 75 % of each 1 GiB limit).
+- **kind is a developer's cluster.** One node, no Ingress controller (ingress-nginx is archived; the web pod is the edge, D3) and no TLS. The only way in is `127.0.0.1:8090`.
+- **Network policies are good, not perfect.** kindnet lets a new pod's traffic through for about a second before it learns its address; the external-egress rule excludes only the pod and service ranges, so auth and notification can reach the node's Docker network ([section 5.40](#540-pod-security-and-network-policies)); and the check script needs the node to reach Docker Hub for busybox and the internet for one positive check.
+- **`deploy.sh` is slow and not tidy.** It loads all 9 images into the node on every run (about 3 of its 4 to 6 minutes, even if nothing changed), never removes old hash-suffixed ConfigMaps, and the StatefulSets show `configured` on every run (a defaults diff, no restart).
+- **Jenkins controls your Docker.** The socket is root on the host, build agents inherit the controller's mounts (including the read-only secrets), and only committed code runs. A run takes 13 to 27 minutes and needs the machine to itself: build #7 failed once when loading an image into the node was killed for lack of memory (exit 137) and passed on the re-run with no change. The measured runs used a local branch (`SURGE_REPO_URL=file:///repo`); the default job clones GitHub's `main`.
+- **Jenkins mirrors CI, not all of it.** The Compose checks, the config-repo secret check, CodeQL and `security.yml` (OSV, npm audit, the file-system scans) stay with GitHub Actions. The web stage runs `npx vitest run` like `ci.yml` (the web package has no `npm test` script).
+- **CI's schemas are not pinned.** `validate.sh` needs the network, and kubeconform reads its schemas from the master branch of a public schema repository.
+- **The AWS guide has never been applied** ([section 5.42](#542-aws)). It was checked against AWS's own pages and rendered locally, not run on an account. On `m7i-flex.large` (8 GiB) about 2.5 GiB is left after a smoke run, so the load test does not belong there.
 
 ## 8. Design BookMyShow: interview script
 
@@ -2440,7 +2786,14 @@ A first draft for the classic system-design question "Design BookMyShow (or Tick
 - "I load-tested it: 10,000 concurrent buyers for 500 seats, through nginx and the gateway with a JWT each: 500 sold, 0 oversold, 0 seat-by-seat mismatches, 1 error in 10,000, on one machine. A smaller version, 2,000 buyers for 100 seats, runs in CI on every push." **(built)**
 - "Getting that run through the gateway to pass found a hidden 25-call bulkhead, full accept queues, memory limits and a Redis threading problem" ([section 9](#9-the-numbers-and-how-to-explain-them)).
 
-**12. What I would do next.** Metrics dashboards, alerts and tracing (phase 3), several instances of each service with shared state in Redis, then a waiting room for very large sales.
+**12. What I would do next.** Several instances of each service with shared state in Redis (payment and auth first, which are the ones that stay at one replica), then a waiting room for very large sales. (Dashboards, alerts and tracing are built: phase 3.)
+
+**13. How would you deploy it? (2 minutes)**
+- Locally: Docker Compose, two commands **(built)**. On one VM: the same Compose files plus a production overlay with TLS, secrets in files and start-up guards that refuse development settings **(built: [docs/DEPLOY.md](docs/DEPLOY.md))**.
+- On Kubernetes **(built, on kind)**: the same images. Deployments for the stateless services with startup, liveness and readiness probes on Spring Boot's health groups; StatefulSets for the stores; one Service per workload, so no Eureka; Kustomize with a base and a local overlay; secrets turned into Kubernetes Secrets from files by a script and never written in a manifest; Pod Security "restricted" and default-deny network policies; an autoscaler on booking only, because payment and auth keep state in memory. Cold start from nothing took 440 seconds and the end-to-end test passed 10 of 10 ([section 9](#phase-5-the-delivery-checks-and-the-numbers)).
+- The pipeline **(built)**: GitHub Actions runs tests, builds and scans every image and validates the manifests. A Jenkins pipeline does the same locally, then deploys to a throwaway cluster and runs the smoke test there (13 min 40 s warm, 27 min cold).
+- On AWS **(documented, not applied)**: one EC2 instance, an IAM role instead of keys (least privilege, IMDSv2), a private bucket, SES for mail.
+- What I would change for real production **(would add)**: managed MySQL, Kafka and search instead of single-replica StatefulSets, an Ingress with TLS, a secrets manager, payment and auth state in Redis before scaling them, rolling updates with disruption budgets, and metrics, logs and traces on the cluster.
 
 ## 9. The numbers and how to explain them
 
@@ -2568,6 +2921,43 @@ That first trace had 61 spans, and about half were Spring Security's. After they
 **3. Payment chaos fires an alert, and the email arrives.** The same chaos as the smoke test, with payment's error rate at 100% and checkouts a few seconds apart. After 5 failing checkouts (two attempts of 500 ms each) the breaker opened, and the sixth checkout failed in 12 ms. `PaymentCircuitOpen` fired on the next rule evaluation (it has no `for` delay), and 10 seconds later, after Alertmanager's group wait, `[FIRING:1] PaymentCircuitOpen booking-service` was in Mailpit. `CheckoutSlow` also fired during the slow chaos checkouts (they took 1.1 s each) and resolved a minute later. After chaos was turned off the first clean checkout hit a half-open window that still counted two of the failures, so the breaker opened again, which is correct Resilience4j behaviour; five successful checkouts closed it and `[RESOLVED] PaymentCircuitOpen` followed. The smoke test passed 10 of 10 with the overlay, and 10 of 10 on a fresh stack without it, with no observability container running and no Zipkin or Logstash settings in the services.
 
 **How to follow a request, in short.** From a request id: Zipkin by the `request.id` tag finds any traced request. Kibana finds the requests that logged something (a failure or an admin action), and the `traceId` in the line opens the same trace in Zipkin. From a trace id: Kibana's "By trace ID" lists every line of that request across the services.
+
+### Phase 5: the delivery checks and the numbers
+
+Phase 5 had three "done when" checks: the booking stack runs on kind, the Jenkins pipeline runs green, and the AWS guide is checked. They were made on 2026-12-01, on the same machine as before (Windows 11, Docker Desktop with an 11.54 GiB VM, nothing else running).
+
+**1. The platform runs on kind.**
+
+| Check | Result |
+|---|---|
+| Build the 9 images (`docker compose ... build`, warm cache) | 59 s |
+| Cluster from scratch (`down.sh`, `up.sh`) | 66 s |
+| `deploy.sh` (the 9 images are loaded in about 3 of those minutes) | 374 s |
+| Nothing to every Deployment available | 440 s (the first fresh run: 468 s) |
+| Smoke Job (`smoke.sh`) | 10 passed, 0 failed; `curl http://localhost:8090/` answers 200 |
+| Memory of the whole cluster after a smoke run | 6.37 GiB of 11.54 GiB (6.9 GiB while booking had 2 replicas) |
+
+**2. It heals.** Running `deploy.sh` three more times on a running cluster always exited 0 (no "immutable" errors; the init Jobs ran again). Deleting `mysql-0`: Ready again after 35 to 36 s, every Deployment available at 36 to 37 s, the smoke test done at 51 s and 67 s in two runs. Restarting the node container (`docker restart surge-control-plane`): the API server was back after 7 to 11 s, every pod Ready after 66 s, the smoke test passing at 97 s. With booking-service held at 2 replicas the smoke test passed 10 of 10, and then, with the pin of [section 7.14](#714-known-limits-of-phase-5), 10 runs in a row at 2 replicas and 10 at 1 passed.
+
+**3. The policies work.** Before them, `check-network-policies.sh` showed 30 checks passing and 33 failing (every "must be blocked" probe got through). After: `all 63 checks passed`, with the smoke test still 10 of 10, and after a rolling restart of every Deployment and the deletion of every store pod under the policies everything came back Ready.
+
+**4. The Jenkins pipeline runs green.**
+
+| Stage | Build #8 (warm) | Build #4 (colder) |
+|---|---|---|
+| Preflight | 16 s | 11 s |
+| Backend (1,066 JUnit tests, 0 failures) | 5 min 5 s | 9 min 12 s |
+| Web | 13 s | 21 s |
+| Images (11) | 12 s | 2 min 46 s |
+| Image scan | 6 s | 4 min 6 s |
+| Kubernetes manifests | 7 s | 9 s |
+| Deploy to kind | 7 min 5 s | 9 min 23 s |
+| Smoke on kind | 32 s | 48 s |
+| **Total** | **13 min 40 s** | **27 min 14 s** |
+
+Build #8 had Maven's cache, the image cache and the Trivy database already warm; build #4 downloaded the databases in the scan stage. All 11 images were clean at HIGH and CRITICAL with a fix. Both builds passed the smoke test 10 of 10, and afterwards `kind get clusters` printed `No kind clusters found.`. The pipeline's refusal was also tried: with a stand-in container labelled as the Compose project running, the build failed at Preflight with `Preflight refused: the Compose stack (project surge) is running` and left nothing behind. (The refusal for another kind cluster was not exercised in a run.)
+
+**5. The AWS guide.** Not applied. Measured: the platform without the observability overlay, after a smoke run, used 5,631 MiB (Mailpit and S3Mock subtracted), against a sum of Compose memory limits of 12,288 MiB. That decides the instance type ([section 5.42](#542-aws)). It was measured on Docker Desktop, not on Linux, and not under load.
 
 ### The phase 1 run (booking alone)
 
@@ -2719,6 +3109,34 @@ Things to try:
 
 Stop: `dc down`. Add `-v` to delete all data (databases, Kafka, the audit log) and start fresh next time.
 
+**On Kubernetes (kind), phase 5.** Stop the Compose stack first: only one of the Compose stack, the `surge` cluster and Jenkins's `surge-ci` cluster fits in the Docker VM, and the scripts refuse a second one. You also need `kind` and `kubectl`.
+
+```bash
+docker compose -f compose.yaml -f compose.dev.yaml --profile core --profile platform --profile smoke build   # the images
+bash scripts/k8s/up.sh        # cluster "surge", metrics-server, namespace, one Secret per workload (66 s on a fresh cluster)
+bash scripts/k8s/deploy.sh    # stores first, then the platform; waits until it is available (374 s fresh, 253 s on a running cluster)
+bash scripts/k8s/smoke.sh     # the ten checks as a Job: "10 passed, 0 failed"
+k() { kubectl --context kind-surge -n surge "$@"; }   # the helper used in sections 5.37 to 5.40
+k get pods; k get hpa
+bash scripts/k8s/check-network-policies.sh            # 63 probes; not while a smoke or load run is going
+bash scripts/k8s/down.sh                              # delete the cluster and its data
+```
+
+Open http://localhost:8090 (not 8080). Sign-up codes: `k port-forward svc/mailpit 8025`, then http://localhost:8025. The admin is the same `admin@surge.local`.
+
+**Jenkins, phase 5.** Stop the Compose stack and delete the `surge` cluster first (`bash scripts/k8s/down.sh`).
+
+```bash
+docker/gen-secrets.sh                                         # once: adds jenkins_admin_password
+docker compose -f compose.jenkins.yaml up -d --build --wait
+# http://127.0.0.1:8091, user admin, password: cat docker/secrets/jenkins_admin_password. Open the job "surge" and click Build Now.
+SURGE_REPO_URL=file:///repo SURGE_BRANCH=<branch> SURGE_ALLOW_LOCAL_CHECKOUT=true \
+  docker compose -f compose.jenkins.yaml up -d --force-recreate --wait   # to build a committed branch of this checkout instead of GitHub's main
+docker compose -f compose.jenkins.yaml down                   # stop (the build history and caches are kept)
+```
+
+On Linux set `DOCKER_GID` to the group of the socket (`stat -c %g /var/run/docker.sock`). **AWS** and the demo are read, not run: [docs/AWS.md](docs/AWS.md) and [docs/DEMO.md](docs/DEMO.md).
+
 ## 11. How to run the tests
 
 Docker must be running for the backend tests: Testcontainers starts MySQL, Redis, Kafka, RabbitMQ, Elasticsearch, S3Mock and Mailpit as each module needs them.
@@ -2785,6 +3203,22 @@ On Windows PowerShell, use `.\mvnw.cmd` instead of `./mvnw`.
 | A 10,000-buyer run with the overlay fails with 504s, or the dependencies were recreated just before it | `SURGE_TRACING_SAMPLING` differed between `up` and `run`, or the gateway was seconds old | Set it in the same shell (or `.env`) for both, use 0.1, wait a minute after `up` |
 | Kibana finds nothing for a request id | A clean checkout writes no log line | Search Zipkin for the tag `request.id` instead |
 | `PaymentCircuitOpen` is still firing after payment recovered | Resilience4j leaves the breaker open until the next call | Place a checkout; the alert resolves once trial calls succeed |
+| `up.sh`: `lacks: ... run docker/gen-secrets.sh first` | No secret files yet | Run `docker/gen-secrets.sh`; nothing was changed |
+| `up.sh`: `the Compose stack is running`, or `another kind cluster exists` | One thing at a time: the Docker VM cannot hold two (D7) | `docker compose ... down`, or `bash scripts/k8s/down.sh` (or `kind delete cluster --name <name>`), then run `up.sh` again |
+| `deploy.sh`: `image surge/...:local is not built` | The images are built on the host and loaded, never pulled | `docker compose -f compose.yaml -f compose.dev.yaml --profile core --profile platform --profile smoke build` |
+| A Job's pod: `Cannot read the file named by SURGE_ADMIN_PASSWORD_FILE` | Secret files are mode 0440, owned by root and a group; a pod with no `fsGroup` is not in it | Set `fsGroup` on the pod (the services and the smoke Job use 10001) |
+| The gateway answers `503 No servers available for service: booking-service` on kind | A service started before config-server, ran without the `kubernetes` profile's settings and never found its peers | Fixed by the `wait-for-config-server` init containers, `SPRING_CLOUD_CONFIG_FAIL_FAST=true` and the two-step `deploy.sh`. If it shows on a custom change, restart that Deployment once config-server is Ready |
+| After `docker restart surge-control-plane`, `elasticsearch-0` is in `CrashLoopBackOff`: `An elasticsearch keystore already exists. Overwrite?` | The set-up copied the image's config into an `emptyDir` that survives a container restart (Compose's tmpfs does not) | Fixed (the command clears the copy first). On an old deploy, `deploy.sh`, then `kubectl delete pod elasticsearch-0` (a StatefulSet does not replace a crash-looping pod by itself) |
+| After a node restart, `kubectl wait --for=condition=available deploy --all` returns at once | Deployment status is stale while pods still show `Unknown` | Look at the pods (`k get pods`, all Ready) or run `smoke.sh`, not at the Deployments alone |
+| Smoke check 6 fails with 2 booking replicas: `the first failing checkout took only 35 ms` or `the circuit did not fail fast` | The payment circuit breaker is per booking replica and the check assumes one ([section 7.14](#714-known-limits-of-phase-5)) | `smoke.sh` already pins its run to one replica; if you call the smoke tool another way, hold booking at 1 replica |
+| A freshly started pod is not blocked by a network policy | kindnet learns a new pod's address about a second after it starts | Wait a few seconds before probing |
+| `kubectl run --overrides=...` ran but printed nothing | An override that sets `containers` replaces the generated container, so a `--command` on the command line is dropped | Put `command` in the override |
+| Jenkins build: Preflight refused (`the Compose stack (project surge) is running`, or `another kind cluster exists`) | Memory: the deploy stage builds a cluster, and the backend tests start many containers | Stop the Compose stack, `bash scripts/k8s/down.sh`, build again |
+| Jenkins build fails in Deploy with `ctr images import` and exit 137 | The node was killed for lack of memory while loading the images (seen once, with the machine in use) | Run it again on an idle machine; if it repeats, give Docker more memory |
+| Jenkins: `dubious ownership` on `file:///repo`, or the job refuses a `file://` URL | git's ownership check on a mounted checkout; the git plugin refuses local files by default | The image sets `safe.directory` for `/repo/.git`; start with `SURGE_ALLOW_LOCAL_CHECKOUT=true` and a committed branch |
+| Jenkins: backend tests fail in `SecretFilesTest` | A pipeline variable named `SURGE_SECRETS_DIR` was passed into the Docker agents and the services read the same name | Set it only in the deploy stage's `environment` (it is) |
+| Jenkins: `docker build` says `BuildKit is enabled but the buildx component is missing` | The static Docker client has no buildx | The image adds buildx v0.39.1 (checksummed) |
+| Jenkins: the built-in node goes offline for low `/tmp` space | `/tmp` is a 512 MiB tmpfs, below Jenkins's default thresholds | `casc.yaml` sets `diskSpace` and `tmpSpace` thresholds |
 
 ## 13. Glossary
 
@@ -2835,3 +3269,23 @@ On Windows PowerShell, use `.\mvnw.cmd` instead of `./mvnw`.
 | Object storage | Files stored by key in buckets over an HTTP API (S3) |
 | HMAC | A keyed checksum: only someone with the key can create one that verifies |
 | Accept queue | The kernel's queue of completed TCP connections waiting for the server to accept them; capped by `somaxconn` |
+| Pod | One or more containers that run together; the smallest thing Kubernetes runs, and replaced rather than repaired |
+| Deployment / StatefulSet | Keeps N interchangeable pods running / keeps pods with a fixed name and their own volume (for stores) |
+| Service (Kubernetes) | One stable name and address in front of a set of pods; sends traffic only to Ready ones |
+| ConfigMap / Secret | Settings / credentials, mounted into pods as files or variables |
+| Namespace | A named folder of cluster objects with its own rules (Surge uses `surge`) |
+| kind | Kubernetes in Docker: a whole cluster inside one container, for development |
+| NodePort | A Service type that opens the same port on every node (30080 for web, mapped to `127.0.0.1:8090`) |
+| Kustomize (base, overlay, patch) | Builds final YAML from plain YAML: a base for any cluster, an overlay for one environment, patches for the differences |
+| Startup, liveness and readiness probes | "Finished starting?", "stuck? restart me", "can I take traffic?" |
+| HPA (Horizontal Pod Autoscaler) | Changes a Deployment's replica count from a metric: `ceil(replicas x current / target)` |
+| metrics-server | The cluster's source of pod CPU and memory numbers, for `kubectl top` and the HPA |
+| Pod Security Admission, "restricted" | The API server's gate that refuses pods that run as root, privileged, or with capabilities |
+| NetworkPolicy, default deny | Which pods may talk to which; a policy that selects every pod and allows nothing turns the namespace into an allow-list |
+| kindnet | The network plugin of kind; it enforces NetworkPolicies, about a second after a pod starts |
+| Declarative pipeline | A Jenkinsfile with a fixed structure (stages, options, post) that Jenkins can validate |
+| JCasC (Configuration as Code) | Jenkins's own settings (users, security, jobs) in a YAML file instead of clicks |
+| Docker agent | A throwaway container a Jenkins stage runs in |
+| Instance role | An IAM role attached to an EC2 instance; the SDK gets short-lived credentials from it, so no keys are stored |
+| IMDSv2 | The instance metadata service with a session token (a PUT first), which request-forgery bugs usually cannot use |
+| Least privilege | Only the actions and resources the code needs, each with a reason |
