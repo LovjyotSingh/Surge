@@ -1,0 +1,51 @@
+# Jenkins Configuration as Code for the local Jenkins (compose.jenkins.yaml). Read at start-up; nothing is configured
+# by hand in the UI.
+jenkins:
+  systemMessage: "Surge: local Jenkins. The pipeline mirrors .github/workflows/ci.yml and deploys to a throwaway kind cluster."
+  # Two executors on the built-in node: the pipeline runs one build at a time (disableConcurrentBuilds), the second
+  # executor serves the docker agents of a stage.
+  numExecutors: 2
+  # No agents connect to this controller: the JNLP port stays off.
+  slaveAgentPort: -1
+  # The default alarms (1 GiB free) would take the node offline: /tmp is a 512 MiB tmpfs in compose.jenkins.yaml, and
+  # nothing large is kept there (the workspace and the Maven cache are on volumes).
+  nodeMonitors:
+    - architecture
+    - diskSpace:
+        freeSpaceThreshold: "256MiB"
+        freeSpaceWarningThreshold: "512MiB"
+    - tmpSpace:
+        freeSpaceThreshold: "128MiB"
+        freeSpaceWarningThreshold: "256MiB"
+  securityRealm:
+    local:
+      allowsSignup: false
+      users:
+        - id: admin
+          # From the Docker secret jenkins_admin_password (mounted at /run/secrets/jenkins_admin_password, which is
+          # where Configuration as Code looks for ${name}), never from this file or the environment.
+          password: ${jenkins_admin_password}
+  authorizationStrategy:
+    # Anonymous users get nothing, not even read access: the front page answers 403.
+    loggedInUsersCanDoAnything:
+      allowAnonymousRead: false
+
+# No setup wizard: the Dockerfile's image runs with -Djenkins.install.runSetupWizard=false (compose.jenkins.yaml).
+
+jobs:
+  - script: >
+      pipelineJob('surge') {
+        description('Mirrors CI, then deploys the branch to a throwaway kind cluster and smoke-tests it. See the Jenkinsfile.')
+        definition {
+          cpsScm {
+            scm {
+              git {
+                remote { url('${SURGE_REPO_URL}') }
+                branch('${SURGE_BRANCH}')
+              }
+            }
+            scriptPath('Jenkinsfile')
+            lightweight(false)
+          }
+        }
+      }

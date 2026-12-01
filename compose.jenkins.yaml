@@ -1,0 +1,93 @@
+# A local Jenkins for the Surge pipeline (Jenkinsfile). Its own Compose project, apart from the platform's (`surge`):
+# the platform's preflight (scripts/k8s/up.sh, the Jenkinsfile) looks for containers of the project `surge`, so this
+# one never trips it.
+#
+#   docker/gen-secrets.sh                                  # once: adds docker/secrets/jenkins_admin_password
+#   docker compose -f compose.jenkins.yaml up -d --build --wait
+#   open http://127.0.0.1:8091                             # user admin, password in docker/secrets/jenkins_admin_password
+#
+# By default the job `surge` clones the public GitHub repository, branch main. To run the pipeline on a branch of your
+# local checkout instead (it must be committed: the pipeline checks out commits, not your working tree):
+#
+#   SURGE_REPO_URL=file:///repo SURGE_BRANCH=<branch> SURGE_ALLOW_LOCAL_CHECKOUT=true \
+#     docker compose -f compose.jenkins.yaml up -d --force-recreate --wait
+#
+# What this file does and does not guarantee:
+#   - Only 127.0.0.1:8091 is published, and anonymous users cannot read anything (tools/jenkins/casc.yaml).
+#   - The container is hardened as far as Jenkins allows: no capabilities, no-new-privileges, a read-only root file
+#     system (writes go to the jenkins-home and maven-cache volumes and to /tmp), memory and pid limits.
+#   - It can NOT be a sandbox: it controls the host's Docker daemon through the socket (to build images, run the
+#     Testcontainers tests and create the kind cluster), which is root on the host. Run it only on a machine you own,
+#     only for code you trust, and only on 127.0.0.1.
+
+name: surge-jenkins
+
+x-jenkins-logging: &jenkins-logging
+  driver: json-file
+  options:
+    max-size: "10m"
+    max-file: "3"
+
+services:
+  jenkins:
+    build:
+      context: tools/jenkins
+    image: surge-jenkins:2.580.3
+    restart: unless-stopped
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    read_only: true
+    tmpfs:
+      - /tmp:size=512m
+    pids_limit: 1024
+    # Jenkins itself plus its git, docker, kubectl and kind processes. Maven, node and the cluster run in other
+    # containers, not in this limit.
+    mem_limit: 2g
+    logging: *jenkins-logging
+    ports:
+      - "127.0.0.1:8091:8080"
+    # The group that owns /var/run/docker.sock inside the container: 0 on Docker Desktop (the socket is root:root
+    # there), usually 999 on Linux (`stat -c %g /var/run/docker.sock`). The Jenkinsfile reads the same value to put the
+    # build agents in the same group.
+    group_add:
+      - "${DOCKER_GID:-0}"
+    environment:
+      JAVA_OPTS: >-
+        -Djenkins.install.runSetupWizard=false
+        -XX:MaxRAMPercentage=50
+        -Dhudson.plugins.git.GitSCM.ALLOW_LOCAL_CHECKOUT=${SURGE_ALLOW_LOCAL_CHECKOUT:-false}
+      # The git plugin refuses a file:// repository, so a job cannot read files from the controller's disk. That
+      # protection stays on (false) unless you run the pipeline on your local checkout (SURGE_REPO_URL=file:///repo,
+      # which needs SURGE_ALLOW_LOCAL_CHECKOUT=true). With a GitHub URL it is off.
+      SURGE_REPO_URL: ${SURGE_REPO_URL:-https://github.com/LovjyotSingh/surge.git}
+      SURGE_BRANCH: ${SURGE_BRANCH:-main}
+    secrets:
+      - jenkins_admin_password
+    volumes:
+      - jenkins-home:/var/jenkins_home
+      # Maven's local repository for the Backend stage. Mounted here so the volume is created with the jenkins user as
+      # owner (see the Dockerfile); the build agent mounts the same volume by its fixed name.
+      - maven-cache:/var/maven-cache
+      - /var/run/docker.sock:/var/run/docker.sock
+      # The secrets the kind deployment turns into Kubernetes Secrets, and the settings file. Read-only; the pipeline
+      # passes them to scripts/k8s/up.sh (SURGE_SECRETS_DIR, SURGE_ENV_FILE). Never copied into the workspace.
+      - ./docker/secrets:/surge-secrets:ro
+      - ./.env:/surge-env/.env:ro
+      # This checkout, for local runs (SURGE_REPO_URL=file:///repo).
+      - .:/repo:ro
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "-o", "/dev/null", "http://127.0.0.1:8080/login"]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+      start_period: 60s
+
+secrets:
+  jenkins_admin_password:
+    file: ./docker/secrets/jenkins_admin_password
+
+volumes:
+  jenkins-home:
+  # Fixed name: the Jenkinsfile mounts this one by name into its build agent (the Trivy database cache volume is created by the Jenkinsfile itself).
+  maven-cache:
+    name: surge-jenkins-maven-cache

@@ -2,8 +2,8 @@
 # Shared by scripts/k8s/*.sh (source it, do not run it). Runs unchanged on Git Bash for Windows and on Linux.
 #
 # Every script reaches the cluster through k8s_setup and kc below. Nothing else may call kubectl directly, so how the
-# cluster is reached (today the context kind-<name> in the default kubeconfig; Task 6 adds a mode for running inside a
-# container, which joins the Docker "kind" network and uses `kind get kubeconfig --internal`) changes in one place.
+# cluster is reached (the context kind-<name> in the default kubeconfig, or with SURGE_KIND_INTERNAL=1, inside a
+# container, the Docker "kind" network and `kind get kubeconfig --internal`) changes in one place.
 
 # Git Bash would turn an argument that starts with a slash (a path inside a container) into a Windows path.
 export MSYS_NO_PATHCONV=1
@@ -17,6 +17,8 @@ SURGE_SECRETS_DIR=${SURGE_SECRETS_DIR:-docker/secrets}
 SURGE_ENV_FILE=${SURGE_ENV_FILE:-.env}
 SURGE_IMAGE_TAG=${SURGE_IMAGE_TAG:-local}
 SURGE_NAMESPACE=surge
+# Set to 1 by the Jenkins pipeline (see k8s_setup_internal); empty on a developer machine.
+SURGE_KIND_INTERNAL=${SURGE_KIND_INTERNAL:-}
 
 # The one-shot Jobs of the stores. A Job's pod template cannot be changed in place, so deploy.sh deletes the finished
 
@@ -38,9 +40,32 @@ cluster_exists() {
 # sure the kubeconfig has the context kind-<name> (idempotent) and fixes which context kc uses.
 k8s_setup() {
     cluster_exists || die "kind cluster '$SURGE_KIND_CLUSTER' does not exist (run scripts/k8s/up.sh first)"
-    kind export kubeconfig --name "$SURGE_KIND_CLUSTER" > /dev/null 2>&1 \
-        || die "could not write the kubeconfig for cluster '$SURGE_KIND_CLUSTER'"
+    if [ -n "$SURGE_KIND_INTERNAL" ]; then
+        k8s_setup_internal
+    else
+        kind export kubeconfig --name "$SURGE_KIND_CLUSTER" > /dev/null 2>&1 \
+            || die "could not write the kubeconfig for cluster '$SURGE_KIND_CLUSTER'"
+    fi
     SURGE_KUBE_CONTEXT="kind-$SURGE_KIND_CLUSTER"
+}
+
+# SURGE_KIND_INTERNAL=1: this script runs inside a container (the Jenkins container) that talks to the host's Docker
+# daemon through its socket. The node container publishes the API server only on the host's 127.0.0.1, which is not
+# this container's loopback, so the kubeconfig `kind export` writes would not work here. Instead the container joins
+# the Docker network "kind" (kind creates it with the first cluster) and uses the kubeconfig `kind get kubeconfig
+# --internal` prints, which names the control-plane container (<cluster>-control-plane:6443) that the network's DNS
+# resolves. The kubeconfig goes to its own file (mode 600, outside the user's default one) that KUBECONFIG points to.
+k8s_setup_internal() {
+    local self
+    self=$(hostname)
+    if ! docker inspect --format '{{json .NetworkSettings.Networks}}' "$self" 2> /dev/null | grep -q '"kind"'; then
+        docker network connect kind "$self" > /dev/null \
+            || die "could not connect this container ($self) to the Docker network 'kind'"
+    fi
+    SURGE_KUBECONFIG="${TMPDIR:-/tmp}/surge-kubeconfig-$SURGE_KIND_CLUSTER"
+    (umask 077 && kind get kubeconfig --internal --name "$SURGE_KIND_CLUSTER" > "$SURGE_KUBECONFIG") \
+        || die "could not read the internal kubeconfig of cluster '$SURGE_KIND_CLUSTER'"
+    export KUBECONFIG="$SURGE_KUBECONFIG"
 }
 
 # kubectl against the surge cluster, whatever the current context of the user's kubeconfig is.

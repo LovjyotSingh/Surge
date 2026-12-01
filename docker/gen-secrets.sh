@@ -13,7 +13,8 @@
 #                                         and for compose.observability.yaml only: logstash_writer_password,
 #                                         kibana_system_password, kibana_reader_password (you sign in to Kibana
 #                                         as kibana_reader), grafana_admin_password (Grafana user admin) and
-#                                         grafana_reader_password (Grafana's Elasticsearch log data source).
+#                                         grafana_reader_password (Grafana's Elasticsearch log data source),
+#                                         and for compose.jenkins.yaml only: jenkins_admin_password (the Jenkins user admin).
 #                                         compose.yaml mounts each one only where it is used, at
 #                                         /run/secrets/env/<VARIABLE>, never as an environment variable (which
 #                                         docker inspect would show).
@@ -89,11 +90,11 @@ passwords="mysql_root_password mysql_auth_password mysql_booking_password mysql_
 mysql_notification_password redis_booking_password redis_gateway_password rabbit_admin_password
 rabbit_booking_password rabbit_notification_password kafka_admin_password kafka_booking_password
 kafka_catalog_password kafka_notification_password elastic_password elasticsearch_catalog_password eureka_password
-config_password surge_admin_password surge_ticket_qr_key s3_access_key s3_secret_key metrics_password
+config_password surge_admin_password surge_ticket_qr_key s3_access_key s3_secret_key metrics_password jenkins_admin_password
 logstash_writer_password kibana_system_password kibana_reader_password grafana_admin_password grafana_reader_password"
 # Added after S10: a .env from before S10 never held them, so they are generated, not moved.
 after_s10="metrics_password logstash_writer_password kibana_system_password kibana_reader_password
-grafana_admin_password grafana_reader_password"
+grafana_admin_password grafana_reader_password jenkins_admin_password"
 # Written once, then only by you (see "Provider secrets" above).
 provider_secrets="s3_access_key s3_secret_key"
 # The .env lines this script owns; every other line of an existing .env is kept.

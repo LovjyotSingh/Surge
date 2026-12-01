@@ -7,3 +7,6 @@ web/nginx.conf text eol=lf
 web/nginx/** text eol=lf
 web/nginx-*.conf text eol=lf
 web/nginx-templates/** text eol=lf
+Jenkinsfile text eol=lf
+tools/jenkins/** text eol=lf
+compose.jenkins.yaml text eol=lf
