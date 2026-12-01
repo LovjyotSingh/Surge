@@ -9,3 +9,56 @@ resources:
   - ../../base
   - mailpit.yaml
   - s3mock.yaml
+
+patches:
+  # The images are built on the host and loaded into the node with `kind load` (scripts/k8s/deploy.sh): never pulled.
+  - target:
+      kind: Deployment
+      name: "config-server|auth-service|payment-service|catalog-service|booking-service|notification-service|gateway|web"
+    patch: |-
+      - { op: add, path: /spec/template/spec/containers/0/imagePullPolicy, value: Never }
+  - target:
+      kind: Deployment
+      name: "auth-service|payment-service|catalog-service|booking-service|notification-service|gateway"
+    patch: |-
+      - { op: add, path: /spec/template/spec/initContainers/0/imagePullPolicy, value: Never }
+  # compose.dev.yaml: auth and notification send mail to Mailpit, notification keeps the ticket PDFs in S3Mock.
+  - target: { kind: Deployment, name: auth-service }
+    patch: |-
+      apiVersion: apps/v1
+      kind: Deployment
+      metadata: { name: auth-service }
+      spec:
+        template:
+          spec:
+            containers:
+              - name: auth-service
+                env:
+                  - { name: MAIL_HOST, value: mailpit }
+                  - { name: MAIL_PORT, value: "1025" }
+  - target: { kind: Deployment, name: notification-service }
+    patch: |-
+      apiVersion: apps/v1
+      kind: Deployment
+      metadata: { name: notification-service }
+      spec:
+        template:
+          spec:
+            containers:
+              - name: notification-service
+                env:
+                  - { name: MAIL_HOST, value: mailpit }
+                  - { name: MAIL_PORT, value: "1025" }
+                  - { name: S3_ENDPOINT, value: "http://s3mock:9090" }
+                  # The links in the emails: the address kind publishes web on (30080 on the node, 127.0.0.1:8090 on the host).
+                  - { name: PUBLIC_BASE_URL, value: "http://localhost:8090" }
+  # The one way in from the host: kind maps the node's port 30080 to 127.0.0.1:8090 (k8s/kind/cluster.yaml).
+  - target: { kind: Service, name: web }
+    patch: |-
+      apiVersion: v1
+      kind: Service
+      metadata: { name: web }
+      spec:
+        type: NodePort
+        ports:
+          - { name: http, port: 8080, targetPort: http, nodePort: 30080 }

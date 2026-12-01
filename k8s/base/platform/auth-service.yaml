@@ -1,0 +1,119 @@
+# auth-service, translated from the `auth-service` service of compose.yaml. Secrets as in Compose: the Secret auth-service-env
+# at /run/secrets/env (one file per variable, read by common's SecretFiles), and jwt.jwk and internal-jwks.json from auth-service-files.
+# No Eureka on Kubernetes (D2): spring-common selects the kubernetes profile, which finds the other services
+# through their Service names.
+apiVersion: v1
+kind: Service
+metadata:
+  name: auth-service
+  labels:
+    app.kubernetes.io/name: auth-service
+    app.kubernetes.io/part-of: surge
+    app.kubernetes.io/component: platform
+spec:
+  selector:
+    app.kubernetes.io/name: auth-service
+  ports:
+    - { name: http, port: 8082, targetPort: http }
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: auth-service
+  labels: { app.kubernetes.io/name: auth-service, app.kubernetes.io/part-of: surge, app.kubernetes.io/component: platform }
+spec:
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: auth-service
+  template:
+    metadata:
+      labels: { app.kubernetes.io/name: auth-service, app.kubernetes.io/part-of: surge, app.kubernetes.io/component: platform }
+    spec:
+      automountServiceAccountToken: false
+      enableServiceLinks: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 10001
+        runAsGroup: 10001
+        fsGroup: 10001
+        seccompProfile: { type: RuntimeDefault }
+      # Compose's `depends_on: config-server: service_healthy`. The config import is optional (application.yml), so a
+      # service that starts before the config server runs on without the remote config (here: without the discovery
+      # entries of the kubernetes profile) and answers 503 for ever. Same probe as the image's HEALTHCHECK.
+      initContainers:
+        - name: wait-for-config-server
+          image: surge/auth-service:local
+          command:
+            - bash
+            - -c
+            - |
+              until (exec 3<>/dev/tcp/config-server/8888 \
+                  && printf 'GET /actuator/health/readiness HTTP/1.0\r\nHost: config-server\r\n\r\n' >&3 \
+                  && grep -q '"status":"UP"' <&3); do
+                echo "waiting for config-server"; sleep 2
+              done
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: { drop: [ALL] }
+          resources:
+            requests: { cpu: 10m, memory: 64Mi }
+            limits: { cpu: 200m, memory: 64Mi }
+      containers:
+        - name: auth-service
+          image: surge/auth-service:local
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: { drop: [ALL] }
+          envFrom:
+            - configMapRef: { name: spring-common }
+          env:
+            - name: CONFIG_USER
+              valueFrom: { configMapKeyRef: { name: surge-settings, key: CONFIG_USER } }
+            - name: SURGE_METRICS_USER
+              valueFrom: { configMapKeyRef: { name: surge-settings, key: SURGE_METRICS_USER } }
+            - { name: JAVA_TOOL_OPTIONS, value: "-XX:MaxRAMPercentage=60 -XX:+ExitOnOutOfMemoryError" }
+            - { name: MYSQL_URL, value: "jdbc:mysql://mysql:3306/auth" }
+            - { name: MYSQL_USER, value: auth }
+            # Blank as in Compose; the kind overlay points them at Mailpit, as compose.dev.yaml does.
+            - { name: MAIL_HOST, value: "" }
+            - { name: MAIL_PORT, value: "587" }
+            - name: SURGE_ADMIN_EMAIL
+              valueFrom: { configMapKeyRef: { name: surge-settings, key: SURGE_ADMIN_EMAIL } }
+            - { name: SURGE_JWT_KEY_FILE, value: /run/secrets/jwt.jwk }
+            - { name: SURGE_INTERNAL_JWKS, value: /run/secrets/internal-jwks.json }
+          ports:
+            - { name: http, containerPort: 8082 }
+          # Spring Boot enables the liveness and readiness groups by itself when it finds Kubernetes (the
+          # KUBERNETES_SERVICE_HOST variable). The startup probe gives a cold JVM up to 5 minutes, then liveness takes over.
+          startupProbe:
+            httpGet: { path: /actuator/health/liveness, port: http }
+            periodSeconds: 5
+            timeoutSeconds: 3
+            failureThreshold: 60
+          livenessProbe:
+            httpGet: { path: /actuator/health/liveness, port: http }
+            periodSeconds: 10
+            timeoutSeconds: 3
+            failureThreshold: 3
+          readinessProbe:
+            httpGet: { path: /actuator/health/readiness, port: http }
+            periodSeconds: 5
+            timeoutSeconds: 3
+            failureThreshold: 3
+          resources:
+            requests: { cpu: 100m, memory: 768Mi }
+            limits: { cpu: "1", memory: 768Mi }
+          volumeMounts:
+            - { name: tmp, mountPath: /tmp }
+            - { name: secrets-env, mountPath: /run/secrets/env, readOnly: true }
+            - { name: secrets-files, mountPath: /run/secrets/jwt.jwk, subPath: jwt.jwk, readOnly: true }
+            - { name: secrets-files, mountPath: /run/secrets/internal-jwks.json, subPath: internal-jwks.json, readOnly: true }
+      volumes:
+        - name: tmp
+          emptyDir: { sizeLimit: 64Mi }
+        - name: secrets-env
+          secret: { secretName: auth-service-env, defaultMode: 0440 }
+        - name: secrets-files
+          secret: { secretName: auth-service-files, defaultMode: 0440 }

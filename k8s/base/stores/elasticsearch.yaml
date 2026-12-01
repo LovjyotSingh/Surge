@@ -45,7 +45,8 @@ spec:
         - name: elasticsearch
           image: docker.elastic.co/elasticsearch/elasticsearch:9.2.8@sha256:f6c331bc14f54c32ce956d0f35cf17a2d302214bdf89b7234e5c9ada09602357
           # The image's entrypoint writes the keystore into the config directory: copy the image's config to /tmp
-          # (an emptyDir, fresh on every start) so the root file system can stay read-only. ELASTIC_PASSWORD (it sets
+          # (an emptyDir: fresh with each pod, but it survives a restart of the container, so it is emptied first: the
+          # keystore command refuses to overwrite the old one) so the root file system can stay read-only. ELASTIC_PASSWORD (it sets
           # the "elastic" password when the data volume is new) is read from its secret file and handed to the image's
           # entrypoint only, so tini (pid 1) and the pod spec never show it. Not ELASTIC_PASSWORD_FILE: the image
           # insists on mode 400/600 for that file. The script is Compose's, with Compose's "$$" written as
@@ -54,7 +55,7 @@ spec:
             - /bin/bash
             - -c
             - >-
-              mkdir -p /tmp/es-config && cp -a /usr/share/elasticsearch/config/. /tmp/es-config/
+              rm -rf /tmp/es-config && mkdir -p /tmp/es-config && cp -a /usr/share/elasticsearch/config/. /tmp/es-config/
               && export ES_PATH_CONF=/tmp/es-config
               && exec /bin/tini -- /bin/bash -c
               'ELASTIC_PASSWORD="$$(cat /run/secrets/env/ELASTIC_PASSWORD)" exec /usr/local/bin/docker-entrypoint.sh eswrapper'

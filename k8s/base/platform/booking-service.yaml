@@ -1,0 +1,131 @@
+# booking-service, translated from the `booking-service` service of compose.yaml. Secrets as in Compose: the Secret booking-service-env
+# at /run/secrets/env (one file per variable, read by common's SecretFiles), and internal-jwks.json and booking.jwk from booking-service-files.
+# No Eureka on Kubernetes (D2): spring-common selects the kubernetes profile, which finds the other services
+# through their Service names.
+# The only service that autoscales (booking-hpa.yaml): its state is MySQL, Redis and the brokers. No `replicas` here, so
+# applying again does not reset what the autoscaler decided.
+apiVersion: v1
+kind: Service
+metadata:
+  name: booking-service
+  labels:
+    app.kubernetes.io/name: booking-service
+    app.kubernetes.io/part-of: surge
+    app.kubernetes.io/component: platform
+spec:
+  selector:
+    app.kubernetes.io/name: booking-service
+  ports:
+    - { name: http, port: 8081, targetPort: http }
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: booking-service
+  labels: { app.kubernetes.io/name: booking-service, app.kubernetes.io/part-of: surge, app.kubernetes.io/component: platform }
+spec:
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: booking-service
+  template:
+    metadata:
+      labels: { app.kubernetes.io/name: booking-service, app.kubernetes.io/part-of: surge, app.kubernetes.io/component: platform }
+    spec:
+      automountServiceAccountToken: false
+      enableServiceLinks: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 10001
+        runAsGroup: 10001
+        fsGroup: 10001
+        seccompProfile: { type: RuntimeDefault }
+      # Compose's `depends_on: config-server: service_healthy`. The config import is optional (application.yml), so a
+      # service that starts before the config server runs on without the remote config (here: without the discovery
+      # entries of the kubernetes profile) and answers 503 for ever. Same probe as the image's HEALTHCHECK.
+      initContainers:
+        - name: wait-for-config-server
+          image: surge/booking-service:local
+          command:
+            - bash
+            - -c
+            - |
+              until (exec 3<>/dev/tcp/config-server/8888 \
+                  && printf 'GET /actuator/health/readiness HTTP/1.0\r\nHost: config-server\r\n\r\n' >&3 \
+                  && grep -q '"status":"UP"' <&3); do
+                echo "waiting for config-server"; sleep 2
+              done
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: { drop: [ALL] }
+          resources:
+            requests: { cpu: 10m, memory: 64Mi }
+            limits: { cpu: 200m, memory: 64Mi }
+      containers:
+        - name: booking-service
+          image: surge/booking-service:local
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: { drop: [ALL] }
+          envFrom:
+            - configMapRef: { name: spring-common }
+          env:
+            - name: CONFIG_USER
+              valueFrom: { configMapKeyRef: { name: surge-settings, key: CONFIG_USER } }
+            - name: SURGE_METRICS_USER
+              valueFrom: { configMapKeyRef: { name: surge-settings, key: SURGE_METRICS_USER } }
+            # Memory (Ruling P5-R3): heap (50 %) plus direct buffers (192m) plus metaspace and threads stay under 75 % of the
+            # 1 GiB limit. Compose's 384m of direct memory is sized for a 2 GiB limit and the 10,000-buyer burst, which is
+            # not a kind workload (D6).
+            - { name: JAVA_TOOL_OPTIONS, value: "-XX:MaxRAMPercentage=50 -XX:MaxDirectMemorySize=192m -XX:+ExitOnOutOfMemoryError" }
+            - { name: MYSQL_URL, value: "jdbc:mysql://mysql:3306/booking" }
+            - { name: MYSQL_USER, value: booking }
+            - { name: REDIS_HOST, value: redis }
+            - { name: REDIS_USER, value: booking }
+            - { name: KAFKA_BOOTSTRAP, value: "kafka:9092" }
+            - { name: KAFKA_SECURITY_PROTOCOL, value: SASL_PLAINTEXT }
+            - { name: KAFKA_USER, value: booking }
+            - { name: RABBIT_HOST, value: rabbitmq }
+            - { name: RABBIT_VHOST, value: surge }
+            - { name: RABBIT_USER, value: booking }
+            # The real payment-service over HTTP (circuit breaker, retry). config-repo/booking-service.yml says the same.
+            - { name: SURGE_PAYMENT_MODE, value: http }
+            - { name: SURGE_INTERNAL_JWKS, value: /run/secrets/internal-jwks.json }
+            - { name: SURGE_INTERNAL_SIGNING_KEY, value: /run/secrets/booking.jwk }
+            # Compose raises Tomcat's accept queue to 16384 (SERVER_TOMCAT_ACCEPTCOUNT) next to a somaxconn sysctl. Pod
+            # Security "restricted" allows no sysctl (D6), so the queue stays at the 1000 of application.yml.
+          ports:
+            - { name: http, containerPort: 8081 }
+          # Spring Boot enables the liveness and readiness groups by itself when it finds Kubernetes (the
+          # KUBERNETES_SERVICE_HOST variable). The startup probe gives a cold JVM up to 5 minutes, then liveness takes over.
+          startupProbe:
+            httpGet: { path: /actuator/health/liveness, port: http }
+            periodSeconds: 5
+            timeoutSeconds: 3
+            failureThreshold: 60
+          livenessProbe:
+            httpGet: { path: /actuator/health/liveness, port: http }
+            periodSeconds: 10
+            timeoutSeconds: 3
+            failureThreshold: 3
+          readinessProbe:
+            httpGet: { path: /actuator/health/readiness, port: http }
+            periodSeconds: 5
+            timeoutSeconds: 3
+            failureThreshold: 3
+          resources:
+            requests: { cpu: 250m, memory: 1Gi }
+            limits: { cpu: "2", memory: 1Gi }
+          volumeMounts:
+            - { name: tmp, mountPath: /tmp }
+            - { name: secrets-env, mountPath: /run/secrets/env, readOnly: true }
+            - { name: secrets-files, mountPath: /run/secrets/internal-jwks.json, subPath: internal-jwks.json, readOnly: true }
+            - { name: secrets-files, mountPath: /run/secrets/booking.jwk, subPath: booking.jwk, readOnly: true }
+      volumes:
+        - name: tmp
+          emptyDir: { sizeLimit: 64Mi }
+        - name: secrets-env
+          secret: { secretName: booking-service-env, defaultMode: 0440 }
+        - name: secrets-files
+          secret: { secretName: booking-service-files, defaultMode: 0440 }

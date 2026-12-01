@@ -1,0 +1,147 @@
+# notification-service, translated from the `notification-service` service of compose.yaml. Secrets as in Compose: the Secret notification-service-env
+# at /run/secrets/env (one file per variable, read by common's SecretFiles), and internal-jwks.json and notification.jwk from notification-service-files.
+# No Eureka on Kubernetes (D2): spring-common selects the kubernetes profile, which finds the other services
+# through their Service names.
+# The audit files live on a PVC (Compose's audit-data volume). ReadWriteOnce, so Recreate: a rolling update would start
+# the new pod while the old one still holds the volume.
+apiVersion: v1
+kind: Service
+metadata:
+  name: notification-service
+  labels:
+    app.kubernetes.io/name: notification-service
+    app.kubernetes.io/part-of: surge
+    app.kubernetes.io/component: platform
+spec:
+  selector:
+    app.kubernetes.io/name: notification-service
+  ports:
+    - { name: http, port: 8086, targetPort: http }
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: notification-service
+  labels: { app.kubernetes.io/name: notification-service, app.kubernetes.io/part-of: surge, app.kubernetes.io/component: platform }
+spec:
+  replicas: 1
+  strategy: { type: Recreate }
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: notification-service
+  template:
+    metadata:
+      labels: { app.kubernetes.io/name: notification-service, app.kubernetes.io/part-of: surge, app.kubernetes.io/component: platform }
+    spec:
+      automountServiceAccountToken: false
+      enableServiceLinks: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 10001
+        runAsGroup: 10001
+        fsGroup: 10001
+        seccompProfile: { type: RuntimeDefault }
+      # Compose's `depends_on: config-server: service_healthy`. The config import is optional (application.yml), so a
+      # service that starts before the config server runs on without the remote config (here: without the discovery
+      # entries of the kubernetes profile) and answers 503 for ever. Same probe as the image's HEALTHCHECK.
+      initContainers:
+        - name: wait-for-config-server
+          image: surge/notification-service:local
+          command:
+            - bash
+            - -c
+            - |
+              until (exec 3<>/dev/tcp/config-server/8888 \
+                  && printf 'GET /actuator/health/readiness HTTP/1.0\r\nHost: config-server\r\n\r\n' >&3 \
+                  && grep -q '"status":"UP"' <&3); do
+                echo "waiting for config-server"; sleep 2
+              done
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: { drop: [ALL] }
+          resources:
+            requests: { cpu: 10m, memory: 64Mi }
+            limits: { cpu: 200m, memory: 64Mi }
+      containers:
+        - name: notification-service
+          image: surge/notification-service:local
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: { drop: [ALL] }
+          envFrom:
+            - configMapRef: { name: spring-common }
+          env:
+            - name: CONFIG_USER
+              valueFrom: { configMapKeyRef: { name: surge-settings, key: CONFIG_USER } }
+            - name: SURGE_METRICS_USER
+              valueFrom: { configMapKeyRef: { name: surge-settings, key: SURGE_METRICS_USER } }
+            - { name: JAVA_TOOL_OPTIONS, value: "-XX:MaxRAMPercentage=60 -XX:+ExitOnOutOfMemoryError" }
+            - { name: MYSQL_URL, value: "jdbc:mysql://mysql:3306/notification" }
+            - { name: MYSQL_USER, value: notification }
+            - { name: KAFKA_BOOTSTRAP, value: "kafka:9092" }
+            - { name: KAFKA_SECURITY_PROTOCOL, value: SASL_PLAINTEXT }
+            - { name: KAFKA_USER, value: notification }
+            - { name: RABBIT_HOST, value: rabbitmq }
+            - { name: RABBIT_VHOST, value: surge }
+            - { name: RABBIT_USER, value: notification }
+            # Blank as in Compose; the kind overlay points them at Mailpit and S3Mock, as compose.dev.yaml does.
+            - { name: MAIL_HOST, value: "" }
+            - { name: MAIL_PORT, value: "587" }
+            - { name: S3_ENDPOINT, value: "" }
+            - { name: S3_REGION, value: ap-south-1 }
+            - { name: S3_BUCKET, value: surge-tickets }
+            - { name: AUDIT_DIR, value: /var/lib/surge/audit }
+            - { name: PUBLIC_BASE_URL, value: "http://localhost:8080" }
+            - { name: SURGE_INTERNAL_JWKS, value: /run/secrets/internal-jwks.json }
+            - { name: SURGE_INTERNAL_SIGNING_KEY, value: /run/secrets/notification.jwk }
+          ports:
+            - { name: http, containerPort: 8086 }
+          # Spring Boot enables the liveness and readiness groups by itself when it finds Kubernetes (the
+          # KUBERNETES_SERVICE_HOST variable). The startup probe gives a cold JVM up to 5 minutes, then liveness takes over.
+          startupProbe:
+            httpGet: { path: /actuator/health/liveness, port: http }
+            periodSeconds: 5
+            timeoutSeconds: 3
+            failureThreshold: 60
+          livenessProbe:
+            httpGet: { path: /actuator/health/liveness, port: http }
+            periodSeconds: 10
+            timeoutSeconds: 3
+            failureThreshold: 3
+          readinessProbe:
+            httpGet: { path: /actuator/health/readiness, port: http }
+            periodSeconds: 5
+            timeoutSeconds: 3
+            failureThreshold: 3
+          resources:
+            requests: { cpu: 100m, memory: 768Mi }
+            limits: { cpu: "1", memory: 768Mi }
+          volumeMounts:
+            - { name: tmp, mountPath: /tmp }
+            - { name: secrets-env, mountPath: /run/secrets/env, readOnly: true }
+            - { name: secrets-files, mountPath: /run/secrets/internal-jwks.json, subPath: internal-jwks.json, readOnly: true }
+            - { name: secrets-files, mountPath: /run/secrets/notification.jwk, subPath: notification.jwk, readOnly: true }
+            - { name: audit, mountPath: /var/lib/surge/audit }
+      volumes:
+        - name: tmp
+          emptyDir: { sizeLimit: 64Mi }
+        - name: secrets-env
+          secret: { secretName: notification-service-env, defaultMode: 0440 }
+        - name: secrets-files
+          secret: { secretName: notification-service-files, defaultMode: 0440 }
+        - name: audit
+          persistentVolumeClaim: { claimName: notification-audit }
+---
+# Compose's audit-data volume: the daily orders-YYYY-MM-DD.jsonl audit files survive a restart. The image's
+# /var/lib/surge/audit belongs to 10001, and fsGroup 10001 makes the volume writable for it.
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: notification-audit
+  labels: { app.kubernetes.io/name: notification-service, app.kubernetes.io/part-of: surge }
+spec:
+  accessModes: [ReadWriteOnce]
+  resources:
+    requests: { storage: 1Gi }

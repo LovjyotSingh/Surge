@@ -1,0 +1,23 @@
+# The only autoscaled service. Payment and auth keep state in memory and stay at one replica; booking's state is MySQL,
+# Redis and the brokers. CPU is measured against the 250m request of booking-service. metrics-server (up.sh) supplies
+# the numbers.
+apiVersion: autoscaling/v2
+kind: HorizontalPodAutoscaler
+metadata:
+  name: booking-service
+  labels:
+    app.kubernetes.io/name: booking-service
+    app.kubernetes.io/part-of: surge
+    app.kubernetes.io/component: platform
+spec:
+  scaleTargetRef:
+    apiVersion: apps/v1
+    kind: Deployment
+    name: booking-service
+  minReplicas: 1
+  maxReplicas: 3
+  metrics:
+    - type: Resource
+      resource:
+        name: cpu
+        target: { type: Utilization, averageUtilization: 70 }

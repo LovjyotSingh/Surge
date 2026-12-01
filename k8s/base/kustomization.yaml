@@ -1,4 +1,4 @@
-# Namespace and data stores. Render with:
+# Namespace, data stores and the platform (Spring services, web, booking autoscaler). Render with:
 #   kubectl kustomize --load-restrictor=LoadRestrictionsNone k8s/overlays/kind | kubectl apply -f -
 # The restrictor is off because the ConfigMaps below point at the scripts and settings under docker/, which Compose
 # also mounts (no copies to drift). Secrets are not here: scripts/k8s/up.sh creates them from docker/secrets/, so no
@@ -15,6 +15,15 @@ resources:
   - stores/kafka.yaml
   - stores/rabbitmq.yaml
   - stores/elasticsearch.yaml
+  - platform/config-server.yaml
+  - platform/auth-service.yaml
+  - platform/payment-service.yaml
+  - platform/catalog-service.yaml
+  - platform/booking-service.yaml
+  - platform/booking-hpa.yaml
+  - platform/notification-service.yaml
+  - platform/gateway.yaml
+  - platform/web.yaml
 
 configMapGenerator:
   - name: mysql-init
@@ -31,3 +40,21 @@ configMapGenerator:
   - name: elasticsearch-init
     files:
       - ../../docker/elasticsearch/init.sh
+  # The settings every Spring service shares (referenced as envFrom; the name gets a content hash, so a change rolls the
+  # pods). Not here: the profile of config-server (it needs its own `native` one, see platform/config-server.yaml).
+  - name: spring-common
+    literals:
+      - SURGE_ENV=prod
+      - SPRING_PROFILES_ACTIVE=kubernetes
+      # The production credential guard may run before the remote config (which also says it) arrives.
+      - EUREKA_CLIENT_ENABLED=false
+      - CONFIG_URL=http://config-server:8888
+      # Without it a service that cannot reach the config server starts anyway, without its remote config. With it the
+      # start fails and Kubernetes starts the pod again.
+      - SPRING_CLOUD_CONFIG_FAIL_FAST=true
+  # The directory the config server serves (mounted at /config-repo), straight from config-repo/ as Compose does.
+  - name: config-repo
+    files:
+      - ../../config-repo/application.yml
+      - ../../config-repo/application-kubernetes.yml
+      - ../../config-repo/booking-service.yml
