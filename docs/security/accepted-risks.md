@@ -26,8 +26,8 @@ requests routed to it.
 
 **What would fix it.** On a single VM: drop Eureka lookups for static Docker DNS URIs (`http://payment-service:8082`),
 since Compose already gives every service a stable name. Or one Eureka user per service, with registration limited to
-that service's own application name (a small filter in front of `/eureka/apps/*`). On Kubernetes (a later phase)
-service DNS replaces Eureka altogether.
+that service's own application name (a small filter in front of `/eureka/apps/*`). On Kubernetes (the kind setup of phase 5)
+service DNS replaces Eureka altogether: the `kubernetes` profile turns Eureka off.
 
 ### N5 (Low): search, list and detail share catalog's 300-call bulkhead
 
@@ -230,6 +230,39 @@ filling. The one record that must last, the audit of `orders.v1`, is a separate 
 
 **What would fix it.** Ship the logs to storage with write-once retention, and raise or remove the retention for the
 indexes that matter.
+
+### Jenkins controls the host's Docker (phase 5)
+
+**Risk.** The local Jenkins (`compose.jenkins.yaml`) mounts the Docker socket, which is root on the host: anything that
+can run a build or a script in it can start a container with the host's file system mounted. Its Docker build agents
+(the Backend and Web stages) are started with the controller's volumes, so they also see the socket, the read-only
+secrets and `.env` mounts, and `/repo`, the whole checkout including `docker/secrets/`. The pipeline sets the two
+variables that point at the secrets (`SURGE_SECRETS_DIR`, `SURGE_ENV_FILE`) only in the deploy stage, but the files are
+reachable from a stage that runs code you did not write.
+
+**Why it is accepted.** The pipeline cannot build images, run Testcontainers or create a kind cluster without the
+socket, and the docker-workflow plugin's `--volumes-from` cannot be scoped. It is a local tool for one developer.
+
+**What limits it.** Published on `127.0.0.1:8091` only, anonymous users read nothing, one `admin` user with a generated
+secret file, the agent port off, all capabilities dropped, `no-new-privileges`, a read-only root file system, memory and
+pid limits, and only committed code runs. Use it only on a machine you own, for code you trust.
+
+**What would fix it.** A dedicated build host or rootless Docker for the pipeline, so the socket is not the owner's.
+
+### kind: network policy limits and per-replica state (phase 5)
+
+**Risk.** (1) kindnet enforces the NetworkPolicies but learns a new pod's address about a second after the pod starts,
+and lets its traffic through until then. (2) The external egress rule for auth-service and notification-service
+excludes only the pod and service ranges, so those two pods can reach the kind node's Docker network (the API server on
+6443, with no service-account token mounted to use it). (3) Payment's circuit breaker is per booking-service replica, so
+autoscaled replicas do not share its state (LEARN 7.14).
+
+**Why it is accepted.** kind is a local learning cluster, the first second of a pod is not a window an outside attacker
+controls, the egress rule mirrors Compose's `egress` network, and the smoke test pins one replica to make the breaker
+test deterministic.
+
+**What would fix it.** A cluster with a CNI that blocks from the first packet, a node range excluded from the egress
+rule, and a breaker state shared between replicas.
 
 ## Accepted dependency risks
 

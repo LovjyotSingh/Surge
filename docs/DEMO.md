@@ -131,7 +131,7 @@ Before part 2, the event must be open for the load test, which resets it itself,
 
 1. Break payment: `CHAOS '{"failureRate":0,"latencyMs":0,"errorRate":1}'` (every charge now fails), or the payment error rate on the Ops page.
 2. In the app, hold a seat and click **Pay** repeatedly, about a second apart. **Point at:** the `503 payment-unavailable` message and that the seats stay held. After about 5 failing checkouts the answer comes back at once: the circuit is open.
-3. **Before the circuit opens, note the request id of one failing checkout** for part 4 (see there).
+3. **Before the circuit opens, capture the request id of one failing checkout** for part 4: run the command in part 4, step 1, now, while the failing checkouts are the newest lines, and keep the id.
 4. Open Mailpit. About 10 seconds after the alert starts firing, `[FIRING:1] PaymentCircuitOpen booking-service` arrives. **Point at:** the sender `alerts@surge.local` and the alert name. (Prometheus's Alerts page at http://127.0.0.1:9091 and Alertmanager at http://127.0.0.1:9093 show the same.)
 5. Repair payment: `CHAOS '{"failureRate":0,"latencyMs":0,"errorRate":0}'`. Wait about 10 seconds, then check out successfully a few times (hold a seat and pay, again and again; the recorded run needed five good checkouts after the half-open window). The circuit closes, and `[RESOLVED] PaymentCircuitOpen` arrives in Mailpit. **Point at:** the `RESOLVED` email.
 
@@ -146,7 +146,7 @@ A clean checkout writes no log line, so use a checkout that failed under chaos: 
 1. Get the request id from nginx's JSON access log (the `request_id` field), or from the `requestId` of the error body:
 
    ```bash
-   docker compose $files --profile core --profile platform --profile observability logs --tail 100 web | grep "/api/bookings/orders"
+   docker compose $files --profile core --profile platform --profile observability logs --tail 2000 web | grep "/api/bookings/orders"
    ```
 
 2. In **Kibana**, Discover, open the saved search **By request ID** and put the id in the query (`requestId : "<id>"`). **Point at:** the log lines from several services, payment's "Simulated provider error" among them, and the `traceId` column.
@@ -181,7 +181,7 @@ k() { kubectl --context kind-surge -n surge "$@"; }
 On camera:
 
 1. Open **http://localhost:8090**. **Point at:** the same app, now on port 8090 (kind publishes the web NodePort 30080 there, on `127.0.0.1` only).
-2. `k get pods`. **Point at:** the eight workloads (plus Mailpit and S3Mock) and the six stores (`mysql-0`, `redis-0`, `redis-edge-0`, `kafka-0`, `rabbitmq-0`, `elasticsearch-0`), all `Running` and `1/1`, and the restart counts.
+2. `k get pods`. **Point at:** the eight workloads (plus Mailpit and S3Mock) and the six stores (`mysql-0`, `redis-0`, `redis-edge-0`, `kafka-0`, `rabbitmq-0`, `elasticsearch-0`), all `Running` and `1/1`, and the restart counts. The two init Job pods (`kafka-init`, `es-init`) show `Completed` and `0/1`: they ran once and finished, which is correct.
 3. `k get hpa`. **Point at:** `booking-service`, its CPU against the 70 % target, and 1 to 3 replicas.
 4. `bash scripts/k8s/smoke.sh`. In a second terminal, while it runs: `k get job,pods -l app.kubernetes.io/name=smoke`. **Point at:** the smoke Job running inside the cluster, then the ten checks passing in the log, and `10 passed, 0 failed` and `smoke: passed`. It takes under a minute (39 s in the recorded run).
 5. `k get hpa` again. **Point at:** the CPU percentage and, if the run pushed booking over 70 %, `REPLICAS` at 2. The autoscaler goes back to 1 after about 5 minutes; do not wait for it.
@@ -202,7 +202,7 @@ docker compose -f compose.jenkins.yaml up -d --build --wait
 
 1. Open **http://127.0.0.1:8091** and sign in as `admin` (paste the password from `docker/secrets/jenkins_admin_password`; do not show it). **Point at:** the job `surge`.
 2. Open the job, then open the green build, and click **Pipeline Overview** (the pipeline-graph-view plugin adds it to the build page, not the job page). **Point at:** the stages: Preflight, Backend, Web, Images, Image scan, Kubernetes manifests, Deploy to kind, Smoke on kind, and each stage's time. For the last measured warm build: 16 s, 5 min 5 s, 13 s, 12 s, 6 s, 7 s, 7 min 5 s and 32 s, 13 min 40 s in total. If Pipeline Overview does not show the stages, open the build's **Console Output**: it lists the same stages, with timestamps.
-3. Open the build's test result. **Point at:** 1,066 tests, 0 failures. In the console, the end of the Smoke stage: `10 passed, 0 failed`, and the last line, `kind clusters left: No kind clusters found.`: the throwaway cluster `surge-ci` is deleted at the end of every run.
+3. Open the build's test result. **Point at:** 1,066 tests, 0 failures. In the console, the end of the Smoke stage: `10 passed, 0 failed`, and near the end, `kind clusters left: No kind clusters found.` (`Finished: SUCCESS` follows): the throwaway cluster `surge-ci` is deleted at the end of every run.
 
 Say that Jenkins mounts the Docker socket, which is root on the host, and so runs only on your own machine ([SECURITY.md](../SECURITY.md#jenkins-and-kubernetes-phase-5)).
 
@@ -211,11 +211,14 @@ Say that Jenkins mounts the Docker socket, which is root on the host, and so run
 Stop everything, in this order, when you are done:
 
 ```bash
-docker compose -f compose.jenkins.yaml down        # Jenkins (add -v to delete its build history and caches too)
+files="-f compose.yaml -f compose.dev.yaml -f compose.loadtest.yaml -f compose.observability.yaml"
+docker compose -f compose.jenkins.yaml down        # Jenkins; its build history and caches stay in volumes
 bash scripts/k8s/down.sh                           # the kind cluster, if it is still up
-docker compose $files --profile core --profile platform --profile observability down -v   # Compose, with its data
+docker compose $files --profile core --profile platform --profile observability down   # Compose; its data stays in volumes
 ```
 
-(`$files` is set in the Compose pre-flight block.) The load test leaves event 1 sold out; a fresh `up` or the Ops page's **Reset event** puts it right. Clear Mailpit before the next take.
+**Your choice, deletes data:** add `-v` to a `down` command to delete that stack's volumes too. For Jenkins that is its build history and caches; for Compose it is the MySQL, Redis, Kafka and Elasticsearch data, so the next `up` starts from empty. Leave `-v` out if you want to keep them.
+
+(`$files` is defined at the top of this block, so it works in a new shell.) The load test leaves event 1 sold out; a fresh `up` or the Ops page's **Reset event** puts it right. Clear Mailpit before the next take.
 
 If a take goes wrong, nothing is lost: every part starts from "stack up, event reset, Mailpit cleared", so stop recording, reset, and record that part again.

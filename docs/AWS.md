@@ -4,6 +4,8 @@
 
 This guide builds on [DEPLOY.md](DEPLOY.md): one VM, Docker Compose, `compose.prod.yaml`, TLS from Let's Encrypt. Read that first. Here only the AWS parts change.
 
+**Prerequisite:** Docker Compose 2.24.4 or newer (`docker compose version`). `compose.aws.yaml` uses the `!override` tag, which an older Compose rejects with an error.
+
 ## What changes compared to DEPLOY.md
 
 | DEPLOY.md | On AWS |
@@ -39,7 +41,7 @@ The `micro` sizes have less memory than `small`. I did not look up the Graviton 
 The arithmetic, for the platform without the observability overlay (`--profile core --profile platform`):
 
 - **Sum of the Compose `mem_limit` values: 12,288 MiB (12 GiB).** That is the ceiling, not the use: mysql 768, redis 256, redis-edge 256, kafka 768, rabbitmq 512, elasticsearch 1,280, config-server 512, discovery 512, auth 768, payment 512, catalog 768, booking 2,048, notification 768, gateway 2,048, web 512. The init containers (`kafka-init`, `es-init`) exit and are not counted.
-- **Measured use**, from `docker stats --no-stream` on a Windows laptop with Docker Desktop (12 GiB for the Docker VM). The stack was started with `compose.dev.yaml`, then the smoke test ran (10 of 10 passed):
+- **Measured use**, from `docker stats --no-stream` on a Windows laptop with Docker Desktop (about 11.5 GiB for the Docker VM). The stack was started with `compose.dev.yaml`, then the smoke test ran (10 of 10 passed):
 
   | Moment | All containers | Minus Mailpit, S3Mock and the smoke container |
   |---|---|---|
@@ -99,14 +101,18 @@ The statement is on the bucket ARN, so the role can list key names but still rea
 
 ### IMDSv2 and containers
 
-The AWS SDK runs inside a container, one network hop behind the instance. By default the metadata service sends its token response with a hop limit of 1, so a container cannot receive it. AWS: "By default, the response to `PUT` requests has a response hop limit (time to live) of `1` at the IP protocol level. If you need a bigger hop limit, you can adjust it ... for example, you might need a bigger hop limit for backward compatibility with container services running on the instance" ([IMDS how it works](https://docs.aws.amazon.com/AWSEC2/latest/UserGuide/instance-metadata-v2-how-it-works.html), checked 2026-12-01). AWS's own account-default example uses `--http-tokens required --http-put-response-hop-limit 2` ([transition guide](https://docs.aws.amazon.com/AWSEC2/latest/UserGuide/instance-metadata-transition-to-version-2.html), checked 2026-12-01). So require IMDSv2 and set the hop limit to 2:
+The AWS SDK runs inside a container, one network hop behind the instance. By default the metadata service sends its token response with a hop limit of 1, so a container cannot receive it. AWS: "By default, the response to `PUT` requests has a response hop limit (time to live) of `1` at the IP protocol level. If you need a bigger hop limit, you can adjust it ... for example, you might need a bigger hop limit for backward compatibility with container services running on the instance" ([IMDS how it works](https://docs.aws.amazon.com/AWSEC2/latest/UserGuide/instance-metadata-v2-how-it-works.html), checked 2026-12-01). AWS does not name a number for containers on that page, so the 2 below is this guide's choice: one extra hop for the container's virtual network. Require IMDSv2 and set the hop limit to 2:
 
 ```bash
 aws ec2 modify-instance-metadata-options --instance-id <your-instance-id> \
   --http-tokens required --http-put-response-hop-limit 2 --http-endpoint enabled
 ```
 
-The change applies at once, with no restart. Or choose "V2 only" and hop limit 2 when you launch the instance. AWS SDK for Java 2.x supports IMDSv2 from version 2.10.21 (the same IMDS page). `DefaultCredentialsProvider` is part of the SDK module Surge already uses, so no new dependency.
+The change applies at once, with no restart.
+
+**What the hop limit of 2 costs.** It lets every container on a non-internal Docker network fetch the role's credentials, not only notification-service: `web` (network `public`) and `auth-service` (network `egress`) as well. With static keys only notification-service held them. The role's policy is the limit (S3 on one prefix, nothing else), and a rule in the host's `DOCKER-USER` iptables chain that drops container traffic to 169.254.169.254 from every container but notification-service would narrow it. The guide does not add that rule.
+
+**Stolen credentials work elsewhere.** The role's credentials are issued to the instance, but a copy that leaves it (SSRF, or one of those containers) works from anywhere until it expires. AWS documents the condition keys `aws:Ec2InstanceSourceVpc` and `aws:Ec2InstanceSourcePrivateIPv4` to tie use to where the credentials were delivered ([IAM condition keys](https://docs.aws.amazon.com/IAM/latest/UserGuide/reference_policies_condition-keys.html), checked 2026-12-01). The private IP key must not be used alone in an `Allow`, and `aws:SourceVpc` exists only on requests through a VPC endpoint, so using them here means adding an S3 VPC endpoint. This guide does not. Or choose "V2 only" and hop limit 2 when you launch the instance. AWS SDK for Java 2.x supports IMDSv2 from version 2.10.21 (the same IMDS page). `DefaultCredentialsProvider` is part of the SDK module Surge already uses, so no new dependency.
 
 To check: `docker compose ... logs notification-service` shows a normal start, and a ticket email links to a PDF that downloads.
 

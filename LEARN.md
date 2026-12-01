@@ -1132,7 +1132,7 @@ The tests worth reading first:
   - `images`: after both pass, builds each of the 11 images and scans it with Trivy, failing on any HIGH or CRITICAL vulnerability that has a fix;
   - `compose`: checks that every Compose file and overlay is valid and that the platform publishes exactly one port, nginx's `127.0.0.1:8080`;
   - `config-repo-secrets`: fails if `config-repo/` (served to every service) contains anything that looks like a password, token or key.
-- [security.yml](.github/workflows/security.yml): OSV-Scanner on the Maven and npm manifests, `npm audit` for production dependencies, Trivy secret scanning (gating) and misconfiguration scanning (advisory).
+- [security.yml](.github/workflows/security.yml): OSV-Scanner on the Maven and npm manifests, `npm audit` for production dependencies, Trivy secret scanning and misconfiguration scanning (both gating; the deliberate misconfiguration findings are listed in a path-scoped `.trivyignore.yaml`).
 - [codeql.yml](.github/workflows/codeql.yml): CodeQL for Java and TypeScript.
 - [dependabot.yml](.github/dependabot.yml): weekly update pull requests for Maven, npm, Actions, the Dockerfiles' base images and Compose's images.
 
@@ -1941,7 +1941,7 @@ Every service verifies it with the shared [InternalTokenVerifier](common/src/mai
 
 **Edge.** nginx sends `Content-Security-Policy` (no inline or third-party script; the image build fails if Vite ever emits inline code), `X-Frame-Options: DENY`, `nosniff`, `Referrer-Policy: no-referrer`, a Permissions-Policy and COOP; API answers get `no-store`. Bodies are capped (64 KB, 16 KB on auth, 6 MB only for the CSV import), slow clients are timed out, and per-IP request and connection limits apply. Responses are never buffered to disk (`proxy_max_temp_file_size 0`), because `/tmp` is a 64 MB `tmpfs` shared by the whole server. With the production overlay nginx runs [web/nginx-tls.conf](web/nginx-tls.conf) instead: TLS 1.2 and 1.3 on 443 with HSTS (one year), and port 80 serves only the Let's Encrypt challenge and redirects everything else to the one configured host name, never to a name the client sent. `docker/gen-selfsigned-cert.sh` makes a throwaway certificate, either for the local try-out (`compose.tls-local.yaml`, HSTS for 5 minutes) or as the placeholder nginx needs before certbot has issued the real one. The steps are in [docs/DEPLOY.md](docs/DEPLOY.md).
 
-**Supply chain.** Every GitHub Action is pinned to a full commit SHA (a tag can be moved; a SHA cannot), workflows have read-only permissions and do not keep the checkout's credentials. Dependabot proposes updates for Maven, npm, Actions, the Dockerfiles' base images and Compose's images. CodeQL analyses the Java and TypeScript. OSV-Scanner and `npm audit` check dependencies; HIGH advisories found so far were fixed by upgrading, and any accepted one must be listed with a reason in [docs/security/accepted-risks.md](docs/security/accepted-risks.md) (today: none). Trivy scans every built image and fails on a fixable HIGH or CRITICAL, scans the repository for secrets, and checks misconfigurations (advisory).
+**Supply chain.** Every GitHub Action is pinned to a full commit SHA (a tag can be moved; a SHA cannot), workflows have read-only permissions and do not keep the checkout's credentials. Dependabot proposes updates for Maven, npm, Actions, the Dockerfiles' base images and Compose's images. CodeQL analyses the Java and TypeScript. OSV-Scanner and `npm audit` check dependencies; HIGH advisories found so far were fixed by upgrading, and any accepted one must be listed with a reason in [docs/security/accepted-risks.md](docs/security/accepted-risks.md) (today: none). Trivy scans every built image and fails on a fixable HIGH or CRITICAL, scans the repository for secrets, and checks misconfigurations: gating, with the deliberate findings in a path-scoped `.trivyignore.yaml`.
 
 **The nginx CVE story.** When the images job first ran, Trivy failed the web image: nginx 1.30.6 had six CVEs (four critical, two high), fixed in 1.30.7. Surge used `nginxinc/nginx-unprivileged`, which had no 1.30.7 build yet. There were three options:
 
@@ -2161,7 +2161,7 @@ Because Kibana holds log lines, and a clean checkout writes none: booking and pa
 
 **Client trace headers are dropped.** nginx blanks `traceparent`, `tracestate` and `baggage` from the client, next to the identity-header blanking. Otherwise a visitor could force sampling on its requests by sending a sampled `traceparent`, put requests into a trace id of its choosing, or plant baggage. Every trace starts at the gateway. A caller that reaches the gateway directly (a debug port in the dev overlay) can still continue a trace.
 
-**A known upgrade item.** The OpenTelemetry bridge with the Zipkin exporter is what the design names and what works on Boot 4.0.9, but Boot marks the OpenTelemetry-to-Zipkin auto-configuration as deprecated for removal in 4.2. At that upgrade, move to OTLP with a collector, or to the Brave bridge.
+**A known upgrade item.** The OpenTelemetry bridge with the Zipkin exporter is what the design names and what works on Boot 4.0.9, but Boot 4.2 changes the OpenTelemetry-to-Zipkin path. At that upgrade, check what replaces it (OTLP with a collector, or the Brave bridge) and redo the tracing.
 
 **How to see it.** Open http://127.0.0.1:9411. To follow a request, search by the tag `request.id=<id>` (the id in nginx's access log) or paste a trace id from Kibana. Open a checkout trace: the gateway's server span, its client span to booking, the call to payment (and a second one if the first failed), then, about 400 ms later, the outbox publish spans with the Kafka send and its consumers, and the RabbitMQ send with the ticket consumer.
 
@@ -2438,7 +2438,7 @@ A policy selects pods by the label `app.kubernetes.io/name`, which is why every 
 
 **How it was proved.** `check-network-policies.sh` starts short-lived busybox pods that wear the label of the workload they stand in for and tries to open a connection (`nc -z`). It is run before and after the policies: before them, 30 checks passed and 33 failed (every "must be closed" check was open); after, `all 63 checks passed`. The four required cases: (a) an unlabelled pod reaches nothing, (b) but reaches web, (c) the gateway, which holds the signing key, cannot reach the internet, MySQL or booking's Redis but reaches its own Redis and auth, (d) booking reaches MySQL, Redis, Kafka, RabbitMQ, payment and config-server but not Elasticsearch, the gateway's Redis or the internet. Then every other workload, one by one. It takes about two minutes and must not run during a smoke run: a probe pod wearing a workload's label can briefly match that workload's Service.
 
-**Honest limits.** kind's network plugin (kindnet) enforces policies, but it learns a new pod's address about a second after the pod starts, and until then lets its traffic through (a connection made at once got out to the internet; one made a second later was blocked). A pod's first second is unfiltered, which is why the probe waits 3 seconds before testing. And the external-egress rule excludes only the pod and service ranges, so auth and notification can also reach the kind node's Docker network (172.18.0.0/16: the API server's port 6443, NodePorts, the kubelet). No service-account token is mounted, so the API server is not usable from there, but a real cluster would also exclude its node range.
+**Honest limits.** kind's network plugin (kindnet) enforces policies, but it learns a new pod's address about a second after the pod starts, and until then lets its traffic through (a connection made at once got out to the internet; one made a second later was blocked). A pod's first second is unfiltered, which is why the probe waits 3 seconds before testing. And the external-egress rule excludes only the pod and service ranges, so auth and notification can also reach the kind node's Docker network (usually 172.18.0.0/16 on kind: the API server's port 6443, NodePorts, the kubelet). No service-account token is mounted, so the API server is not usable from there, but a real cluster would also exclude its node range.
 
 **How to see it.**
 
@@ -2488,7 +2488,7 @@ By trying the connection that should fail, from a pod that looks like the one th
 
 **Testcontainers through the socket.** The Backend stage's tests start real MySQL, Kafka and Elasticsearch containers. The Maven agent has no Docker of its own, so it gets the host's Docker socket (`-v /var/run/docker.sock`, plus the socket's group), and Testcontainers starts those containers on the host's daemon, next to the agent, not inside it. The same socket lets the Jenkins container build the images and create the kind cluster.
 
-**The socket is root on the host.** Whoever can talk to the Docker daemon can start a container with the host's file system mounted, so a Jenkins job that can use the socket controls the machine. That is not a bug to fix but a property to state: Jenkins is bound to `127.0.0.1`, anonymous users can read nothing, the agent port is off, the container drops all capabilities, and it is documented as "your own machine, code you trust" ([SECURITY.md](SECURITY.md)). One more consequence: the Docker agents of a stage inherit all of the controller's mounts, including the read-only secrets, so the pipeline sets `SURGE_SECRETS_DIR` only in the deploy stage (a first version set it for the whole pipeline and the backend tests, which read a variable of the same name, treated the secrets directory as their own).
+**The socket is root on the host.** Whoever can talk to the Docker daemon can start a container with the host's file system mounted, so a Jenkins job that can use the socket controls the machine. That is not a bug to fix but a property to state: Jenkins is bound to `127.0.0.1`, anonymous users can read nothing, the agent port is off, the container drops all capabilities, and it is documented as "your own machine, code you trust" ([SECURITY.md](SECURITY.md)). One more consequence: the Docker agents of a stage inherit all of the controller's mounts, including the read-only secrets and `/repo` (the whole checkout, `.env` and `docker/secrets` included), so the pipeline sets `SURGE_SECRETS_DIR` only in the deploy stage (a first version set it for the whole pipeline and the backend tests, which read a variable of the same name, treated the secrets directory as their own).
 
 **Why the cluster is throwaway (D7).** The Docker VM has about 11.5 GiB. The backend tests start many containers and a cluster needs 6 GiB, so they must not overlap. The deploy stage therefore starts only after the backend stage has finished, builds a cluster named `surge-ci` with no host port (so it never clashes with the developer's `surge` on 8090), and deletes it at the end of every run, passed or failed. The developer's cluster must be deleted first, which preflight enforces.
 
@@ -2532,7 +2532,7 @@ The password files are mounted read-only and passed by path, never printed or pu
 
 **Instance role, not access keys.** The notification service writes ticket PDFs to S3. With keys, a secret has to live on the server's disk and be rotated. With an **instance role**, the instance itself is the identity: the AWS SDK asks the instance metadata service for short-lived credentials that AWS rotates. The only code change is a setting: `S3_CREDENTIALS=instance-role` makes the SDK use its default credential chain, the endpoint is left blank (so the SDK uses real AWS over HTTPS), and the production guards still refuse a plain-HTTP endpoint. Nothing else in the service changed.
 
-**IMDSv2.** The metadata service is reachable by anything on the instance, so a bug that makes a server fetch a URL (SSRF) could steal the role's credentials. IMDSv2 requires a session token fetched with a `PUT`, which such a bug usually cannot make. The catch for containers: the token response has a hop limit of 1, and a container is one hop behind the instance, so it cannot receive it. The guide sets `--http-tokens required --http-put-response-hop-limit 2`.
+**IMDSv2.** The metadata service is reachable by anything on the instance, so a bug that makes a server fetch a URL (SSRF) could steal the role's credentials. IMDSv2 requires a session token fetched with a `PUT`, which such a bug usually cannot make. The catch for containers: the token response has a hop limit of 1, and a container is one hop behind the instance, so it cannot receive it. The guide sets `--http-tokens required --http-put-response-hop-limit 2`. The price: with hop limit 2, every container on a non-internal Docker network can fetch the role's credentials, not just notification-service: web (network `public`) and auth-service (`egress`) too. With static keys only notification had them. The role is least-privilege, which limits what a stolen copy can do; a host firewall rule in `DOCKER-USER` that drops container traffic to 169.254.169.254 except from notification-service would narrow it further.
 
 **Least privilege, with a reason for each line.** The role's policy has two statements: `s3:PutObject` and `s3:GetObject` on `arn:aws:s3:::BUCKET/tickets/*` (the only place the service writes and reads), and `s3:ListBucket` on the bucket itself. `ListBucket` is there for two reasons the code needs: the start-up check (`HeadBucket`, which needs `s3:ListBucket`, would fail the start with a 403), and a missing ticket (S3 answers 404 for a missing key only if the caller can list the bucket, and 403 otherwise, which would look like an error instead of "no PDF yet"). There is no `CreateBucket` and no `*`: the operator creates the bucket. The bucket has Block Public Access on, versioning on, SSE-S3 encryption (the default since January 2023) and a policy that denies any request not using TLS.
 
@@ -2543,7 +2543,7 @@ The password files are mounted read-only and passed by path, never printed or pu
 **Interview questions.**
 
 **Q1. Why a role and not an IAM user with keys?**
-Keys are long-lived secrets that can leak and must be rotated. A role gives short-lived credentials that the platform rotates, and the instance is the only place they work from.
+Keys are long-lived secrets that can leak and must be rotated. A role gives short-lived credentials that the platform rotates, so there is no long-lived secret on disk. They are *issued* only to the instance, but a copy stolen from the instance (through SSRF, or by another container) works from anywhere until it expires, unless the role's policy adds a condition that ties its use to where it was delivered. AWS documents the keys `aws:Ec2InstanceSourceVpc` and `aws:Ec2InstanceSourcePrivateIPv4` for that (checked 2026-12-01; the private-IP key must be paired with the VPC key). This guide does not add them: `aws:SourceVpc` exists only on requests that come through a VPC endpoint, so the condition needs an S3 endpoint in the VPC. Expiry is the limit that remains.
 
 **Q2. What is the risk of IMDSv1 and what does v2 change?**
 v1 answers a plain GET, so any request-forgery bug can read the credentials. v2 needs a PUT first to get a token, which request-forgery bugs usually cannot send, and the token response stops after one hop by default, which blocks the simple attack.
@@ -2695,7 +2695,7 @@ What phase 3 states about itself. None of it stops the sale or the observability
 - **Kibana finds only requests that logged.** A clean checkout writes no log line, so Zipkin's `request.id` tag is the way to find any traced request. A per-request access log was not added: it would be about 100,000 lines per load run into the Elasticsearch that catalog search depends on.
 - **`PaymentCircuitOpen` stays firing on an idle stack** until the next checkout, because Resilience4j moves to half-open lazily ([section 5.36](#536-alerting-prometheus-rules-alertmanager-and-mailpit)).
 - **Alert emails go to Mailpit.** Alertmanager stays the endpoint; phase 4 was dropped ([section 6](#6-phase-4-was-dropped)).
-- **The Zipkin exporter path is on its way out.** Boot 4.2 deprecates the OpenTelemetry-to-Zipkin auto-configuration ([section 5.35](#535-distributed-tracing-zipkin)).
+- **The Zipkin exporter path is on its way out.** Boot 4.2 changes the OpenTelemetry-to-Zipkin path ([section 5.35](#535-distributed-tracing-zipkin)).
 
 Known follow-ups, found while building and checking phase 3 and left for later:
 
@@ -2717,7 +2717,7 @@ What phase 5 states about itself. None of it stops the platform or the pipeline 
 - **kind is a developer's cluster.** One node, no Ingress controller (ingress-nginx is archived; the web pod is the edge, D3) and no TLS. The only way in is `127.0.0.1:8090`.
 - **Network policies are good, not perfect.** kindnet lets a new pod's traffic through for about a second before it learns its address; the external-egress rule excludes only the pod and service ranges, so auth and notification can reach the node's Docker network ([section 5.40](#540-pod-security-and-network-policies)); and the check script needs the node to reach Docker Hub for busybox and the internet for one positive check.
 - **`deploy.sh` is slow and not tidy.** It loads all 9 images into the node on every run (about 3 of its 4 to 6 minutes, even if nothing changed), never removes old hash-suffixed ConfigMaps, and the StatefulSets show `configured` on every run (a defaults diff, no restart).
-- **Jenkins controls your Docker.** The socket is root on the host, build agents inherit the controller's mounts (including the read-only secrets), and only committed code runs. A run takes 13 to 27 minutes and needs the machine to itself: build #7 failed once when loading an image into the node was killed for lack of memory (exit 137) and passed on the re-run with no change. The measured runs used a local branch (`SURGE_REPO_URL=file:///repo`); the default job clones GitHub's `main`.
+- **Jenkins controls your Docker.** The socket is root on the host, build agents inherit the controller's mounts (including the read-only secrets and `/repo`, the whole checkout), and only committed code runs. A run takes 13 to 27 minutes and needs the machine to itself: build #7 failed once when loading an image into the node was killed for lack of memory (exit 137) and passed on the re-run with no change. The measured runs used a local branch (`SURGE_REPO_URL=file:///repo`); the default job clones GitHub's `main`.
 - **Jenkins mirrors CI, not all of it.** The Compose checks, the config-repo secret check, CodeQL and `security.yml` (OSV, npm audit, the file-system scans) stay with GitHub Actions. The web stage runs `npx vitest run` like `ci.yml` (the web package has no `npm test` script).
 - **CI's schemas are not pinned.** `validate.sh` needs the network, and kubeconform reads its schemas from the master branch of a public schema repository.
 - **The AWS guide has never been applied** ([section 5.42](#542-aws)). It was checked against AWS's own pages and rendered locally, not run on an account. On `m7i-flex.large` (8 GiB) about 2.5 GiB is left after a smoke run, so the load test does not belong there.
@@ -2930,7 +2930,7 @@ Phase 5 had three "done when" checks: the booking stack runs on kind, the Jenkin
 
 | Check | Result |
 |---|---|
-| Build the 9 images (`docker compose ... build`, warm cache) | 59 s |
+| Build the 10 images (`docker compose ... build`, warm cache; 9 are loaded into the cluster, `discovery` is not deployed) | 59 s |
 | Cluster from scratch (`down.sh`, `up.sh`) | 66 s |
 | `deploy.sh` (the 9 images are loaded in about 3 of those minutes) | 374 s |
 | Nothing to every Deployment available | 440 s (the first fresh run: 468 s) |
@@ -3122,7 +3122,7 @@ bash scripts/k8s/check-network-policies.sh            # 63 probes; not while a s
 bash scripts/k8s/down.sh                              # delete the cluster and its data
 ```
 
-Open http://localhost:8090 (not 8080). Sign-up codes: `k port-forward svc/mailpit 8025`, then http://localhost:8025. The admin is the same `admin@surge.local`.
+Open http://localhost:8090 (not 8080). The scripts write the cluster's entry into `~/.kube/config` and make `kind-surge` your current kubectl context (kind does this on every export), so a plain `kubectl` afterwards talks to the local cluster; `kubectl config use-context <name>` switches back. Sign-up codes: `k port-forward svc/mailpit 8025`, then http://localhost:8025. The admin is the same `admin@surge.local`.
 
 **Jenkins, phase 5.** Stop the Compose stack and delete the `surge` cluster first (`bash scripts/k8s/down.sh`).
 
@@ -3134,6 +3134,8 @@ SURGE_REPO_URL=file:///repo SURGE_BRANCH=<branch> SURGE_ALLOW_LOCAL_CHECKOUT=tru
   docker compose -f compose.jenkins.yaml up -d --force-recreate --wait   # to build a committed branch of this checkout instead of GitHub's main
 docker compose -f compose.jenkins.yaml down                   # stop (the build history and caches are kept)
 ```
+
+On Linux the Jenkins container runs as user id 1000 and must read `docker/secrets/` (mode 700) and `.env` (mode 600): give uid 1000 access, for example with `setfacl -m u:1000:rx docker/secrets` and `setfacl -m u:1000:r docker/secrets/* .env`, and run `docker/gen-secrets.sh` as yourself, not as root. This was tested on Docker Desktop only, which does not enforce file modes.
 
 On Linux set `DOCKER_GID` to the group of the socket (`stat -c %g /var/run/docker.sock`). **AWS** and the demo are read, not run: [docs/AWS.md](docs/AWS.md) and [docs/DEMO.md](docs/DEMO.md).
 

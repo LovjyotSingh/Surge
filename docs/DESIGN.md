@@ -193,7 +193,7 @@ Where the build differs from the first design of this section:
 - The oversell meter is `seats_oversold`, a gauge, not the counter `seats_oversold_total`.
 - Alerts go to Alertmanager and then to Mailpit by email. Alertmanager stays the endpoint: phase 4 was dropped (section 8).
 - Request-ID and trace-ID linking is by the `request.id` span tag and the shipped `requestId` and `traceId` fields.
-- Known upgrade item: Boot 4.2 deprecates the OpenTelemetry-to-Zipkin auto-configuration; the exporter path is then replaced (OTLP with a collector, or Brave).
+- Known upgrade item: Boot 4.2 changes the OpenTelemetry-to-Zipkin path; at that upgrade the exporter path is redone (OTLP with a collector, or Brave).
 
 ## 11. Delivery (phase 5, built)
 
@@ -229,7 +229,7 @@ Each phase ends with CI green, the README updated, the LEARN.md sections for tha
    *Shown live (2026-11-30):* the 10,000-buyer test sold 500, oversold 0, with 0 errors, while the Sale overview showed holds per second rising to 26.3, orders per second to 25.6 and `seats_oversold` at 0. A request id from nginx's log found its log lines in Kibana, whose trace ID opened one Zipkin trace (gateway, booking, payment with its retry, the outbox relay, Kafka, RabbitMQ and their consumers). Payment chaos opened the circuit breaker, and the `PaymentCircuitOpen` alert reached Mailpit as an email within about 10 seconds, followed by the `RESOLVED` email after recovery. The smoke test passed 10 of 10 with and without the overlay.
 4. **AI (dropped on 2026-12-01).** Nothing was built; section 8 says why.
 5. **Delivery (built).** kind manifests and scripts, network policies, CI gates, a Jenkinsfile, the AWS guide and the demo script.
-   *Done when:* the booking stack runs on kind; the Jenkins pipeline runs green in a local Jenkins container; the AWS guide is written and checked against AWS's own pages; the demo script is in [DEMO.md](DEMO.md) and the recording is made from it.
+   *Done when:* the booking stack runs on kind; the Jenkins pipeline runs green in a local Jenkins container; the AWS guide is written and checked against AWS's own pages; the demo script is [DEMO.md](DEMO.md); the recording is made from it by the author.
    *Shown live (2026-12-01):* from nothing (`down.sh`, then `up.sh` in 66 s and `deploy.sh` in 374 s) to every Deployment available took 440 s, and the smoke Job passed 10 of 10; it also passed 10 of 10 with booking-service held at 2 replicas. A deleted `mysql-0` was Ready again after 35 to 36 s, and after restarting the node container every pod was Ready after 66 s and the smoke test passed at 97 s. The network-policy check passed all 63 probes, and the whole cluster used 6.37 GiB of the Docker VM's 11.54 GiB. The Jenkins pipeline (build #8) ended green in 13 min 40 s on a warm cache (27 min 14 s on a colder one): 1,066 backend tests with 0 failures, 11 images built and scanned clean, the manifests validated, a throwaway `surge-ci` cluster deployed, the smoke test 10 of 10, and the cluster removed afterwards. The AWS guide was not applied; the platform measured 5,631 MiB after a smoke run, which is why it picks `m7i-flex.large` (8 GiB).
 
 ## 13. Technology map
