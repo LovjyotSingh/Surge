@@ -321,12 +321,14 @@ describe('EventPage', () => {
     expect(screen.queryByText('Busy, retrying…')).not.toBeInTheDocument()
   })
 
+  // Retry-After 0, as in the service-busy test above: with 1 the retry fired exactly at findByText's 1 s timeout
+  // and the test failed whenever the runner was a few milliseconds slow.
   it('says it is busy and retries a hold the gateway refused as auth-unavailable', async () => {
     const user = userEvent.setup()
     vi.spyOn(Math, 'random').mockReturnValue(0)
     let release: (value: typeof hold) => void = () => {}
     mocked.hold
-      .mockRejectedValueOnce(new ApiError(problem('auth-unavailable', 503), 1))
+      .mockRejectedValueOnce(new ApiError(problem('auth-unavailable', 503), 0))
       .mockReturnValueOnce(new Promise((resolve) => (release = resolve)))
     renderPage()
     await pickSeatAndHold(user)
