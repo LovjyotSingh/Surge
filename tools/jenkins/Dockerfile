@@ -44,6 +44,17 @@ RUN jenkins-plugin-cli --plugin-file /usr/share/jenkins/ref/plugins.txt
 # checkout). Git refuses that unless the directory is listed; it names the .git directory.
 RUN git config --system --add safe.directory /repo/.git
 
+# docker buildx: the static client above has no BuildKit front end, and `docker build` needs it. Version v0.39.1, with
+# the SHA-256 that its release publishes (checksums.txt).
+ARG BUILDX_VERSION=v0.39.1
+ARG BUILDX_SHA256=903090816da68f8bc1a2ff5346dd163a5adacfce4548d003c75df42cd47a9bf4
+RUN set -eux; \
+    mkdir -p /usr/local/lib/docker/cli-plugins; \
+    curl -fsSL -o /usr/local/lib/docker/cli-plugins/docker-buildx \
+        "https://github.com/docker/buildx/releases/download/${BUILDX_VERSION}/buildx-${BUILDX_VERSION}.linux-amd64"; \
+    echo "${BUILDX_SHA256}  /usr/local/lib/docker/cli-plugins/docker-buildx" | sha256sum -c -; \
+    chmod 0755 /usr/local/lib/docker/cli-plugins/docker-buildx
+
 # Configuration as Code: the security realm, the executors and the `surge` job (casc.yaml reads SURGE_REPO_URL and
 # SURGE_BRANCH from the environment and the admin password from the Docker secret jenkins_admin_password).
 COPY --chown=jenkins:jenkins casc.yaml /usr/share/jenkins/casc.yaml
