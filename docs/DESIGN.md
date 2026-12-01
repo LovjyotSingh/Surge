@@ -153,7 +153,7 @@ Seed data: venues in different time zones, events from a CSV (also used to demo 
 
 Phase 4 was dropped on 2026-12-01. Nothing of it was built: there is no `ai-service`, no `mcp-server`, no LLM call, no embedding and no runbook index anywhere in the repository. Three reasons:
 
-- **Spring AI needs Spring Boot 4.2.** Moving every module from 4.0.9 to 4.2 would mean redoing phase 3's tracing, because Boot 4.2 deprecates the OpenTelemetry-to-Zipkin auto-configuration (section 10).
+- **Spring AI needs a newer Spring Boot than Surge's 4.0.9.** Spring AI 2.0.x needs Boot 4.1, and 2.1.0 needs Boot 4.2 with Spring Cloud 2026.0.0, so Spring Cloud would have to move too. Boot 4.2 also changes the OpenTelemetry-to-Zipkin path that phase 3 uses (section 10), so the upgrade would mean redoing the tracing.
 - **Free models are fragile.** The plan ran on OpenRouter's free list, which changes without notice and caps requests per day. A feature that works on the day of the demo and not on the next is a poor thing to show.
 - **The time goes to delivery.** Phase 5 (Kubernetes, Jenkins, the AWS guide, the demo) is what makes the platform runnable by someone else, so it came first and phase 4 was not picked up again.
 

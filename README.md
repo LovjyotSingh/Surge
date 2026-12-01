@@ -247,7 +247,7 @@ Never put `--profile smoke` or `--profile loadtest` in an `up`: those are tools 
 
 Phase 5 runs the same platform on a local [kind](https://kind.sigs.k8s.io/) cluster (Kubernetes in a Docker container), from the manifests in [k8s/](k8s/) and the scripts in [scripts/k8s/](scripts/k8s/). It is a second way to run Surge, not a replacement for Compose, and it uses the same images and the same secret files. Differences from Compose, and why: [LEARN.md sections 5.37 to 5.40](LEARN.md#537-kubernetes-and-kind) and [DESIGN.md section 11](docs/DESIGN.md#11-delivery-phase-5-built).
 
-**You need:** Docker Desktop with at least 12 GB of memory (the cluster used 6.37 GiB of an 11.54 GiB VM after a smoke run), `kind` and `kubectl` on the PATH (kind v0.33.0 and a kubectl 1.32 or newer were used), Git Bash on Windows, and `docker/gen-secrets.sh` run once. **One thing at a time:** stop the Compose stack first. `up.sh` refuses to start while it is running, or while any other kind cluster exists, and changes nothing.
+**You need:** Docker Desktop with at least 12 GB of memory (the cluster used 6.37 GiB of an 11.54 GiB VM after a smoke run), `kind` and `kubectl` on the PATH (kind v0.33.0, whose node is Kubernetes v1.37.0, and a kubectl within one minor version of it; CI requires at least 1.32 and the Jenkins image uses v1.36.7), Git Bash on Windows, and `docker/gen-secrets.sh` run once. **One thing at a time:** stop the Compose stack first. `up.sh` refuses to start while it is running, or while any other kind cluster exists, and changes nothing.
 
 ```bash
 docker compose -f compose.yaml -f compose.dev.yaml --profile core --profile platform --profile smoke build   # the images, once and after code changes

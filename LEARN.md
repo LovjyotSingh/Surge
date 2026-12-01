@@ -2563,7 +2563,7 @@ Measure it. The number here (5,631 MiB after a smoke run) is a measurement of th
 
 Nothing is coming: phases 1, 2, 3 and 5 are built, and phase 4 (an AI customer assistant, an AI on-call agent that diagnoses incidents from metrics, logs and traces, RAG over runbooks and an MCP server) was dropped on 2026-12-01. No line of it was written. Three reasons, in [docs/DESIGN.md section 8](docs/DESIGN.md#8-ai-phase-4-dropped):
 
-- Spring AI needs Spring Boot 4.2, and moving to it would mean redoing phase 3's tracing, because Boot 4.2 deprecates the OpenTelemetry-to-Zipkin auto-configuration ([section 5.35](#535-distributed-tracing-zipkin)).
+- Every Spring AI release needs a newer Spring Boot than Surge's 4.0.9: 2.0.x needs Boot 4.1, and 2.1.0 needs Boot 4.2 and Spring Cloud 2026.0.0, so Spring Cloud would have to move too. Boot 4.2 also changes the OpenTelemetry-to-Zipkin path that phase 3 uses ([section 5.35](#535-distributed-tracing-zipkin)), so the upgrade would mean redoing the tracing.
 - The plan relied on free hosted models, whose list and daily limits change without notice.
 - The time went to delivery (Kubernetes, Jenkins, the AWS guide, the demo), which is what lets someone else run the platform.
 
