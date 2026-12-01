@@ -108,11 +108,11 @@ aws ec2 modify-instance-metadata-options --instance-id <your-instance-id> \
   --http-tokens required --http-put-response-hop-limit 2 --http-endpoint enabled
 ```
 
-The change applies at once, with no restart.
+The change applies at once, with no restart. Or choose "V2 only" and hop limit 2 when you launch the instance. AWS SDK for Java 2.x supports IMDSv2 from version 2.10.21 (the same IMDS page). `DefaultCredentialsProvider` is part of the SDK module Surge already uses, so no new dependency.
 
 **What the hop limit of 2 costs.** It lets every container on a non-internal Docker network fetch the role's credentials, not only notification-service: `web` (network `public`) and `auth-service` (network `egress`) as well. With static keys only notification-service held them. The role's policy is the limit (S3 on one prefix, nothing else), and a rule in the host's `DOCKER-USER` iptables chain that drops container traffic to 169.254.169.254 from every container but notification-service would narrow it. The guide does not add that rule.
 
-**Stolen credentials work elsewhere.** The role's credentials are issued to the instance, but a copy that leaves it (SSRF, or one of those containers) works from anywhere until it expires. AWS documents the condition keys `aws:Ec2InstanceSourceVpc` and `aws:Ec2InstanceSourcePrivateIPv4` to tie use to where the credentials were delivered ([IAM condition keys](https://docs.aws.amazon.com/IAM/latest/UserGuide/reference_policies_condition-keys.html), checked 2026-12-01). The private IP key must not be used alone in an `Allow`, and `aws:SourceVpc` exists only on requests through a VPC endpoint, so using them here means adding an S3 VPC endpoint. This guide does not. Or choose "V2 only" and hop limit 2 when you launch the instance. AWS SDK for Java 2.x supports IMDSv2 from version 2.10.21 (the same IMDS page). `DefaultCredentialsProvider` is part of the SDK module Surge already uses, so no new dependency.
+**Stolen credentials work elsewhere.** The role's credentials are issued to the instance, but a copy that leaves it (SSRF, or one of those containers) works from anywhere until it expires. AWS documents the condition keys `aws:Ec2InstanceSourceVpc` and `aws:Ec2InstanceSourcePrivateIPv4` to tie use to where the credentials were delivered ([IAM condition keys](https://docs.aws.amazon.com/IAM/latest/UserGuide/reference_policies_condition-keys.html), checked 2026-12-01). The private IP key must not be used alone in an `Allow`, and `aws:SourceVpc` exists only on requests through a VPC endpoint, so using them here means adding an S3 VPC endpoint. This guide does not.
 
 To check: `docker compose ... logs notification-service` shows a normal start, and a ticket email links to a PDF that downloads.
 

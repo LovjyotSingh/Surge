@@ -212,7 +212,7 @@ jobs:
         run: |
           ports() {
             jq -r '.services | to_entries[] | select(.value.ports != null) | .key as $s
-                   | .value.ports[] | "($s) (.host_ip // "0.0.0.0"):(.published)->(.target)"'
+                   | .value.ports[] | "\($s) \(.host_ip // "0.0.0.0"):\(.published)->\(.target)"'
           }
           published=$(docker compose -f compose.jenkins.yaml config --format json | ports)
           echo "$published"
@@ -220,7 +220,8 @@ jobs:
             echo "::error::compose.jenkins.yaml must publish only 127.0.0.1:8091"
             exit 1
           fi
-          aws=$(docker compose -f compose.yaml -f compose.prod.yaml -f compose.aws.yaml --profile core --profile platform             config --format json)
+          aws=$(docker compose -f compose.yaml -f compose.prod.yaml -f compose.aws.yaml --profile core --profile platform \
+            config --format json)
           published=$(ports <<< "$aws")
           echo "$published"
           if [ "$published" != $'web 0.0.0.0:80->8080\nweb 0.0.0.0:443->8443' ]; then
@@ -238,7 +239,7 @@ jobs:
             echo "::error::compose.aws.yaml must not mount the S3 key files (the instance role is used): $keys"
             exit 1
           fi
-          creds=$(jq -r '.services["notification-service"].environment | "(.S3_CREDENTIALS)|(.S3_ENDPOINT)"' <<< "$aws")
+          creds=$(jq -r '.services["notification-service"].environment | "\(.S3_CREDENTIALS)|\(.S3_ENDPOINT)"' <<< "$aws")
           if [ "$creds" != "instance-role|" ]; then
             echo "::error::compose.aws.yaml needs S3_CREDENTIALS=instance-role and a blank S3_ENDPOINT, got: $creds"
             exit 1

@@ -28,9 +28,7 @@ overlay=k8s/overlays/kind
 # ErrImageNeverPull.
 rendered_overlay=$(kust "$overlay")
 rendered_smoke=$(kust k8s/jobs/smoke)
-images=$(printf '%s
-%s
-' "$rendered_overlay" "$rendered_smoke" | grep -oE 'image: "?surge/[a-z0-9-]+' | sed -E 's/image: "?//' | sort -u || true)
+images=$(printf '%s\n%s\n' "$rendered_overlay" "$rendered_smoke" | grep -oE 'image: "?surge/[a-z0-9-]+' | sed -E 's/image: "?//' | sort -u || true)
 {
     printf 'apiVersion: kustomize.config.k8s.io/v1beta1\nkind: Kustomization\nresources:\n  - ../kind\n'
     if [ -n "$images" ]; then

@@ -17,15 +17,17 @@ root=${SURGE_K8S_DIR:-k8s}
 # must be one the Compose files use, so a bump on one side alone fails here instead of drifting silently.
 check_image_drift() {
     local compose k8s_images drift=0 line repo
-    compose=$(grep -hoE '^[[:space:]]*image:[[:space:]]*"?[^"[:space:]]+@sha256:[0-9a-f]{64}' compose*.yaml         | sed -E 's/^[[:space:]]*image:[[:space:]]*"?//' | sort -u)
-    k8s_images=$(grep -rhoE --include='*.yaml' '^[[:space:]-]*image:[[:space:]]*"?[^"[:space:]]+@sha256:[0-9a-f]{64}' "$root"         | sed -E 's/^[[:space:]-]*image:[[:space:]]*"?//' | sort -u)
+    compose=$(grep -hoE '^[[:space:]]*image:[[:space:]]*"?[^"[:space:]]+@sha256:[0-9a-f]{64}' compose*.yaml \
+        | sed -E 's/^[[:space:]]*image:[[:space:]]*"?//' | sort -u)
+    k8s_images=$(grep -rhoE --include='*.yaml' '^[[:space:]-]*image:[[:space:]]*"?[^"[:space:]]+@sha256:[0-9a-f]{64}' "$root" \
+        | sed -E 's/^[[:space:]-]*image:[[:space:]]*"?//' | sort -u)
     while IFS= read -r line; do
         [ -n "$line" ] || continue
         repo=${line%%:*}
         # A repository on a registry with a port would break the split; none is used here.
         if grep -q "^$repo:" <<< "$compose" && ! grep -qxF "$line" <<< "$compose"; then
-            printf 'error: image drift: %s is %s under %s but compose*.yaml has %s
-'                 "$repo" "${line#*:}" "$root" "$(grep "^$repo:" <<< "$compose" | sed -E 's/^[^:]+://' | paste -sd ' ' -)" >&2
+            printf 'error: image drift: %s is %s under %s but compose*.yaml has %s\n' \
+                "$repo" "${line#*:}" "$root" "$(grep "^$repo:" <<< "$compose" | sed -E 's/^[^:]+://' | paste -sd ' ' -)" >&2
             drift=1
         fi
     done <<< "$k8s_images"
