@@ -7,3 +7,4 @@ docker-workflow:653.v2f2c08eff0ec
 junit:1458.1460.vd53b_087eeb_2c
 timestamper:1.30
 ws-cleanup:0.49
+pipeline-graph-view:1053.v9df19e6ceed2

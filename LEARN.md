@@ -2496,7 +2496,7 @@ By trying the connection that should fail, from a pod that looks like the one th
 
 **Numbers.** The final build (#8) took 13 min 40 s warm and 27 min 14 s on a colder run (build #4); 1,066 backend tests and the 10 smoke checks passed in both ([section 9](#phase-5-the-delivery-checks-and-the-numbers)).
 
-**How to see it.** [Section 10](#10-how-to-run-everything) has the commands. Open http://127.0.0.1:8091, sign in as `admin`, open the job `surge` and **Build Now**. The stage view shows each stage's time, and **Console Output** the log. After the build, `kind get clusters` prints `No kind clusters found.`
+**How to see it.** [Section 10](#10-how-to-run-everything) has the commands. Open http://127.0.0.1:8091, sign in as `admin`, open the job `surge` and **Build Now**. Then open that build and click **Pipeline Overview**, which shows the stages and each stage's time. **Console Output** has the log. After the build, `kind get clusters` prints `No kind clusters found.`
 
 **Interview questions.**
 

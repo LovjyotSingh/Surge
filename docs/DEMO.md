@@ -7,7 +7,7 @@ A script for one screen recording of 4 to 6 minutes. It shows, in this order:
 3. Payment chaos, then the alert email in Mailpit, then the `RESOLVED` email.
 4. One request followed from Kibana to Zipkin.
 5. The same platform on a kind cluster: `kubectl get pods`, the autoscaler, the smoke Job.
-6. The Jenkins pipeline's stage view.
+6. The Jenkins build, opened at its Pipeline Overview.
 
 Every command below is the one the [README](../README.md) and [LEARN.md](../LEARN.md) use, so what you show is what a reader can repeat. There are no AI steps: phase 4 was dropped ([DESIGN.md section 8](DESIGN.md#8-ai-phase-4-dropped)).
 
@@ -20,7 +20,7 @@ Every command below is the one the [README](../README.md) and [LEARN.md](../LEAR
 | 3 | Payment chaos, the alert email, `RESOLVED` | 1:00 | 3:00 |
 | 4 | Kibana to Zipkin | 0:50 | 3:50 |
 | 5 | kind: pods, HPA, smoke Job | 1:10 | 5:00 |
-| 6 | Jenkins stage view | 0:40 | 5:40 |
+| 6 | Jenkins Pipeline Overview | 0:40 | 5:40 |
 
 The load test runs about a minute, and chaos needs a few checkouts to open the circuit. Speed those stretches up when you cut, or talk over them.
 
@@ -201,7 +201,7 @@ docker compose -f compose.jenkins.yaml up -d --build --wait
 ```
 
 1. Open **http://127.0.0.1:8091** and sign in as `admin` (paste the password from `docker/secrets/jenkins_admin_password`; do not show it). **Point at:** the job `surge`.
-2. Open the job. **Point at:** the stage view of the green build: Preflight, Backend, Web, Images, Image scan, Kubernetes manifests, Deploy to kind, Smoke on kind, and each stage's time. For the last measured warm build: 16 s, 5 min 5 s, 13 s, 12 s, 6 s, 7 s, 7 min 5 s and 32 s, 13 min 40 s in total. If your job page does not show the table, open the build's **Console Output**: it lists the same stages, with timestamps.
+2. Open the job, then open the green build, and click **Pipeline Overview** (the pipeline-graph-view plugin adds it to the build page, not the job page). **Point at:** the stages: Preflight, Backend, Web, Images, Image scan, Kubernetes manifests, Deploy to kind, Smoke on kind, and each stage's time. For the last measured warm build: 16 s, 5 min 5 s, 13 s, 12 s, 6 s, 7 s, 7 min 5 s and 32 s, 13 min 40 s in total. If Pipeline Overview does not show the stages, open the build's **Console Output**: it lists the same stages, with timestamps.
 3. Open the build's test result. **Point at:** 1,066 tests, 0 failures. In the console, the end of the Smoke stage: `10 passed, 0 failed`, and the last line, `kind clusters left: No kind clusters found.`: the throwaway cluster `surge-ci` is deleted at the end of every run.
 
 Say that Jenkins mounts the Docker socket, which is root on the host, and so runs only on your own machine ([SECURITY.md](../SECURITY.md#jenkins-and-kubernetes-phase-5)).
