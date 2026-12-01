@@ -88,6 +88,7 @@ secrets:
 
 volumes:
   jenkins-home:
-  # Fixed name: the Jenkinsfile mounts this one by name into its build agent (the Trivy database cache volume is created by the Jenkinsfile itself).
+  # Fixed name: the Jenkinsfile mounts this one by name into its build agent. (The Trivy database cache, volume
+  # surge-jenkins-trivy-cache, is created by the Jenkinsfile on first use.)
   maven-cache:
     name: surge-jenkins-maven-cache

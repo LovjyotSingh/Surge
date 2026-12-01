@@ -172,7 +172,7 @@ pipeline {
                         def status = sh(returnStatus: true, script:
                             'docker run --rm -v /var/run/docker.sock:/var/run/docker.sock ' +
                             '-v surge-jenkins-trivy-cache:/root/.cache/trivy ' +
-                            "\"\$TRIVY_IMAGE\" image --scanners vuln --severity HIGH,CRITICAL --ignore-unfixed --exit-code 1 surge/${img.name}:${SURGE_IMAGE_TAG}")
+                            "\"\$TRIVY_IMAGE\" image --no-progress --scanners vuln --severity HIGH,CRITICAL --ignore-unfixed --exit-code 1 surge/${img.name}:${SURGE_IMAGE_TAG}")
                         if (status != 0) { failed << img.name }
                     }
                     if (failed) { error "Trivy found fixable HIGH or CRITICAL vulnerabilities in: ${failed.join(', ')}" }

@@ -36,7 +36,7 @@ RUN set -eux; \
     mkdir -p /var/maven-cache && chown jenkins:jenkins /var/maven-cache
 
 # Plugins, every one pinned (plugins.txt). jenkins-plugin-cli also installs their dependencies, at the versions the
-# plugins ask for.
+# plugins ask for (only the eight lines of plugins.txt are pinned; their dependencies float within what those require).
 COPY --chown=jenkins:jenkins plugins.txt /usr/share/jenkins/ref/plugins.txt
 RUN jenkins-plugin-cli --plugin-file /usr/share/jenkins/ref/plugins.txt
 
