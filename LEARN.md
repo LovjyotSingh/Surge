@@ -1083,25 +1083,25 @@ They protect different things. nginx's limits are cheap, per IP and coarse: they
 
 **Where it is in the code.**
 
-Test counts at the end of phase 3. This table is the one place the counts are kept; the rest of the repo refers here. The backend counts are the totals of the final `./mvnw -B verify` (build success, no failures); the web count is the final `npx vitest run`, and the dashboard checker's tests are `node --test scripts/check-dashboards.test.mjs`.
+Test counts at the end of phase 5 (Jenkins build #10, on the final code). This table is the one place the counts are kept; the rest of the repo refers here. The backend counts are the per-module totals of `./mvnw -B verify` in that build (build success, no failures); the web count is that build's `npx vitest run`, and the dashboard checker's tests are `node --test scripts/check-dashboards.test.mjs`. Phase 5 added tests to five modules (common 178 to 180, config-server 13 to 15, booking-service 216 to 217, notification-service 105 to 110, gateway 131 to 132); the web and dashboard-checker counts did not change.
 
 | Module | Tests | What kind |
 |---|---|---|
-| `common` | 178 | Unit: identity token signer and verifier (every rejection rule), key loading, the security auto-configuration, store credentials, request-id filter, Problem Details, message JSON, the metrics scrape user, the latency buckets, log shipping, trace filtering and the Zipkin gate |
+| `common` | 180 | Unit: identity token signer and verifier (every rejection rule), key loading, the security auto-configuration, store credentials, request-id filter, Problem Details, message JSON, the metrics scrape user, the latency buckets, log shipping, trace filtering and the Zipkin gate |
 | `outbox` | 28 | Auto-configuration, destination parsing, Kafka and RabbitMQ senders, trace context kept across the outbox |
 | `discovery` | 13 | Eureka starts; HTTP Basic required |
-| `config-server` | 13 | Serves `config-repo`; HTTP Basic required |
-| `booking-service` | 216 | Unit (pricing) and integration: MySQL, Redis, Kafka and RabbitMQ via Testcontainers, HTTP via MockMvc, payment-service as a `MockWebServer` |
+| `config-server` | 15 | Serves `config-repo`; HTTP Basic required |
+| `booking-service` | 217 | Unit (pricing) and integration: MySQL, Redis, Kafka and RabbitMQ via Testcontainers, HTTP via MockMvc, payment-service as a `MockWebServer` |
 | `auth-service` | 121 | Sign-up, login, JWKS, email codes (Mailpit container), login throttle, password policy, start-up guards, test tokens |
 | `catalog-service` | 68 | Elasticsearch search, CSV import, `catalog.v1` publishing, sales from `orders.v1` (MySQL, Kafka, Elasticsearch containers) |
 | `payment-service` | 34 | Charges, refunds, chaos settings, who may call |
-| `notification-service` | 105 | The ticket workflow (MySQL, RabbitMQ, Kafka, S3Mock, Mailpit containers), dead-letter queue, audit log, PDF and QR |
-| `gateway` | 131 | Routing, JWT rules, identity tokens, rate limits, bulkheads, denylist (Redis container, downstreams as `MockWebServer`s) |
+| `notification-service` | 110 | The ticket workflow (MySQL, RabbitMQ, Kafka, S3Mock, Mailpit containers), dead-letter queue, audit log, PDF and QR |
+| `gateway` | 132 | Routing, JWT rules, identity tokens, rate limits, bulkheads, denylist (Redis container, downstreams as `MockWebServer`s) |
 | `tools/loadtest` | 87 | Unit, plus a small stub HTTP server ([StubServer](tools/loadtest/src/test/java/dev/surge/loadtest/StubServer.java)), including the wait for the gateway to route |
 | `tools/smoke` | 66 | Unit, plus a stub server for every check and for the wait for the gateway to route |
 | `web` | 162 | Vitest and Testing Library in jsdom |
 | `scripts` (dashboard checker) | 7 | `node --test`: the Grafana dashboard checker CI runs |
-| **Total** | **1,229** | 1,060 backend (`./mvnw -B verify`, 12 modules) + 162 web (`npx vitest run`) + 7 dashboard checker (`node --test`) |
+| **Total** | **1,240** | 1,071 backend (`./mvnw -B verify`, 12 modules) + 162 web (`npx vitest run`) + 7 dashboard checker (`node --test`) |
 
 **One shared Spring context per service.** Every integration test class in a service carries that service's `@IntegrationTest` meta-annotation (for example booking's [IntegrationTest](booking-service/src/test/java/dev/surge/booking/support/IntegrationTest.java)), which bundles `@SpringBootTest`, the Testcontainers configuration ([booking's TestcontainersConfig](booking-service/src/test/java/dev/surge/booking/support/TestcontainersConfig.java)), type-level Mockito spies and test data helpers. Because every class uses exactly the same configuration, Spring's test-context cache builds the application context **once** and reuses it, with one set of containers for the whole run. `@ServiceConnection` points Spring at the containers automatically. Eureka and the config client are switched off in tests, and identity tokens are signed with committed test keys (`IdentityTokens` in common's test jar). Background jobs (the outbox relay, the sweeper) are slowed down so they never race the tests; tests trigger them themselves.
 
@@ -2494,9 +2494,9 @@ By trying the connection that should fail, from a pod that looks like the one th
 
 **Reaching the cluster from inside Jenkins.** kind publishes the API server only on the host's `127.0.0.1`, which is not the Jenkins container's loopback. With `SURGE_KIND_INTERNAL=1`, `lib.sh` joins the container to the Docker network `kind` and uses `kind get kubeconfig --internal`, which names the node container instead. Every kubectl call already goes through one function, so that was a change in one place.
 
-**Numbers.** The final build (#8) took 13 min 40 s warm and 27 min 14 s on a colder run (build #4); 1,066 backend tests and the 10 smoke checks passed in both ([section 9](#phase-5-the-delivery-checks-and-the-numbers)).
+**Numbers.** The final build (#10) took 15 min 31 s warm, and 27 min 14 s on an earlier, colder run (build #4); build #10 passed 1,071 backend tests and the 10 smoke checks ([section 9](#phase-5-the-delivery-checks-and-the-numbers)).
 
-**How to see it.** [Section 10](#10-how-to-run-everything) has the commands. Open http://127.0.0.1:8091, sign in as `admin`, open the job `surge` and **Build Now**. Then open that build and click **Pipeline Overview**, which shows the stages and each stage's time. **Console Output** has the log. After the build, `kind get clusters` prints `No kind clusters found.`
+**How to see it.** [Section 10](#10-how-to-run-everything) has the commands. Open http://127.0.0.1:8091, sign in as `admin`, open the job `surge` and **Build Now**. Then open that build and click **Pipeline Overview** in its left-hand menu: a graph of the stages, each with its state and duration, and a last "Post Actions" node. **Console Output** has the log. After the build, `kind get clusters` prints `No kind clusters found.`
 
 **Interview questions.**
 
@@ -2791,7 +2791,7 @@ A first draft for the classic system-design question "Design BookMyShow (or Tick
 **13. How would you deploy it? (2 minutes)**
 - Locally: Docker Compose, two commands **(built)**. On one VM: the same Compose files plus a production overlay with TLS, secrets in files and start-up guards that refuse development settings **(built: [docs/DEPLOY.md](docs/DEPLOY.md))**.
 - On Kubernetes **(built, on kind)**: the same images. Deployments for the stateless services with startup, liveness and readiness probes on Spring Boot's health groups; StatefulSets for the stores; one Service per workload, so no Eureka; Kustomize with a base and a local overlay; secrets turned into Kubernetes Secrets from files by a script and never written in a manifest; Pod Security "restricted" and default-deny network policies; an autoscaler on booking only, because payment and auth keep state in memory. Cold start from nothing took 440 seconds and the end-to-end test passed 10 of 10 ([section 9](#phase-5-the-delivery-checks-and-the-numbers)).
-- The pipeline **(built)**: GitHub Actions runs tests, builds and scans every image and validates the manifests. A Jenkins pipeline does the same locally, then deploys to a throwaway cluster and runs the smoke test there (13 min 40 s warm, 27 min cold).
+- The pipeline **(built)**: GitHub Actions runs tests, builds and scans every image and validates the manifests. A Jenkins pipeline does the same locally, then deploys to a throwaway cluster and runs the smoke test there (15 min 31 s warm, 27 min cold).
 - On AWS **(documented, not applied)**: one EC2 instance, an IAM role instead of keys (least privilege, IMDSv2), a private bucket, SES for mail.
 - What I would change for real production **(would add)**: managed MySQL, Kafka and search instead of single-replica StatefulSets, an Ingress with TLS, a secrets manager, payment and auth state in Redis before scaling them, rolling updates with disruption budgets, and metrics, logs and traces on the cluster.
 
@@ -2943,19 +2943,19 @@ Phase 5 had three "done when" checks: the booking stack runs on kind, the Jenkin
 
 **4. The Jenkins pipeline runs green.**
 
-| Stage | Build #8 (warm) | Build #4 (colder) |
+| Stage | Build #10 (warm, final) | Build #4 (colder, earlier) |
 |---|---|---|
-| Preflight | 16 s | 11 s |
-| Backend (1,066 JUnit tests, 0 failures) | 5 min 5 s | 9 min 12 s |
-| Web | 13 s | 21 s |
-| Images (11) | 12 s | 2 min 46 s |
-| Image scan | 6 s | 4 min 6 s |
-| Kubernetes manifests | 7 s | 9 s |
-| Deploy to kind | 7 min 5 s | 9 min 23 s |
+| Preflight | 4 s | 11 s |
+| Backend (1,071 JUnit tests in build #10, 1,066 in #4, 0 failures) | 5 min 8 s | 9 min 12 s |
+| Web | 15 s | 21 s |
+| Images (11) | 1 min 9 s | 2 min 46 s |
+| Image scan | 29 s | 4 min 6 s |
+| Kubernetes manifests | 4 s | 9 s |
+| Deploy to kind | 7 min 46 s | 9 min 23 s |
 | Smoke on kind | 32 s | 48 s |
-| **Total** | **13 min 40 s** | **27 min 14 s** |
+| **Total** | **15 min 31 s** | **27 min 14 s** |
 
-Build #8 had Maven's cache, the image cache and the Trivy database already warm; build #4 downloaded the databases in the scan stage. All 11 images were clean at HIGH and CRITICAL with a fix. Both builds passed the smoke test 10 of 10, and afterwards `kind get clusters` printed `No kind clusters found.`. The pipeline's refusal was also tried: with a stand-in container labelled as the Compose project running, the build failed at Preflight with `Preflight refused: the Compose stack (project surge) is running` and left nothing behind. (The refusal for another kind cluster was not exercised in a run.)
+Build #10 (on the final code, 64fe118) had Maven's cache, the image cache and the Trivy database already warm; build #4 downloaded the databases in the scan stage. All 11 images were clean at HIGH and CRITICAL with a fix. Both builds passed the smoke test 10 of 10, build #10 also ran 162 web tests and the dashboard checks, and afterwards `kind get clusters` printed `No kind clusters found.`. The pipeline's refusal was also tried: with a stand-in container labelled as the Compose project running, the build failed at Preflight with `Preflight refused: the Compose stack (project surge) is running` and left nothing behind. The other refusal was proven as well: build #9, started while the `surge` cluster was up, stopped at Preflight in about a second with `Preflight refused: another kind cluster exists: surge`, skipped the later stages and left that cluster untouched.
 
 **5. The AWS guide.** Not applied. Measured: the platform without the observability overlay, after a smoke run, used 5,631 MiB (Mailpit and S3Mock subtracted), against a sum of Compose memory limits of 12,288 MiB. That decides the instance type ([section 5.42](#542-aws)). It was measured on Docker Desktop, not on Linux, and not under load.
 

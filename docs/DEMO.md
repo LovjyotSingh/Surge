@@ -7,7 +7,7 @@ A script for one screen recording of 4 to 6 minutes. It shows, in this order:
 3. Payment chaos, then the alert email in Mailpit, then the `RESOLVED` email.
 4. One request followed from Kibana to Zipkin.
 5. The same platform on a kind cluster: `kubectl get pods`, the autoscaler, the smoke Job.
-6. The Jenkins build, opened at its Pipeline Overview.
+6. The Jenkins build's Pipeline Overview: the graph of the stages with each stage's duration.
 
 Every command below is the one the [README](../README.md) and [LEARN.md](../LEARN.md) use, so what you show is what a reader can repeat. There are no AI steps: phase 4 was dropped ([DESIGN.md section 8](DESIGN.md#8-ai-phase-4-dropped)).
 
@@ -55,7 +55,7 @@ docker compose -f compose.jenkins.yaml up -d --build --wait
 # open http://127.0.0.1:8091, sign in as admin (password: docker/secrets/jenkins_admin_password), open the job "surge", Build Now
 ```
 
-By default the job clones `main` from GitHub, so the code you want to show must be pushed. To build a branch of your local checkout instead, commit it and run `SURGE_REPO_URL=file:///repo SURGE_BRANCH=<branch> SURGE_ALLOW_LOCAL_CHECKOUT=true docker compose -f compose.jenkins.yaml up -d --force-recreate --wait` before **Build Now**. Wait until the build is green (the last build showed 13 min 40 s warm and 27 min 14 s colder), then stop Jenkins. Its build history stays in a volume:
+By default the job clones `main` from GitHub, so the code you want to show must be pushed. To build a branch of your local checkout instead, commit it and run `SURGE_REPO_URL=file:///repo SURGE_BRANCH=<branch> SURGE_ALLOW_LOCAL_CHECKOUT=true docker compose -f compose.jenkins.yaml up -d --force-recreate --wait` before **Build Now**. Wait until the build is green (the last measured build, #10, took 15 min 31 s warm, and an earlier, colder one 27 min 14 s), then stop Jenkins. Its build history stays in a volume:
 
 ```bash
 docker compose -f compose.jenkins.yaml down      # no -v: the history and the caches are kept
@@ -201,8 +201,8 @@ docker compose -f compose.jenkins.yaml up -d --build --wait
 ```
 
 1. Open **http://127.0.0.1:8091** and sign in as `admin` (paste the password from `docker/secrets/jenkins_admin_password`; do not show it). **Point at:** the job `surge`.
-2. Open the job, then open the green build, and click **Pipeline Overview** (the pipeline-graph-view plugin adds it to the build page, not the job page). **Point at:** the stages: Preflight, Backend, Web, Images, Image scan, Kubernetes manifests, Deploy to kind, Smoke on kind, and each stage's time. For the last measured warm build: 16 s, 5 min 5 s, 13 s, 12 s, 6 s, 7 s, 7 min 5 s and 32 s, 13 min 40 s in total. If Pipeline Overview does not show the stages, open the build's **Console Output**: it lists the same stages, with timestamps.
-3. Open the build's test result. **Point at:** 1,066 tests, 0 failures. In the console, the end of the Smoke stage: `10 passed, 0 failed`, and near the end, `kind clusters left: No kind clusters found.` (`Finished: SUCCESS` follows): the throwaway cluster `surge-ci` is deleted at the end of every run.
+2. Open the job, then open the green build, and click **Pipeline Overview** in the build page's left-hand menu (the pipeline-graph-view plugin adds it there, not to the job page). **Point at:** the graph of the stages, each with its state and duration: Preflight, Backend, Web, Images, Image scan, Kubernetes manifests, Deploy to kind and Smoke on kind, then a last "Post Actions" node. For the last measured warm build (build #10): 4 s, 5 min 8 s, 15 s, 1 min 9 s, 29 s, 4 s, 7 min 46 s and 32 s, and 15 min 31 s in total. If Pipeline Overview does not show the stages, open the build's **Console Output**: it lists the same stages, with timestamps.
+3. Open the build's test result. **Point at:** 1,071 tests, 0 failures. In the console, the end of the Smoke stage: `10 passed, 0 failed`, and near the end, `kind clusters left: No kind clusters found.` (`Finished: SUCCESS` follows): the throwaway cluster `surge-ci` is deleted at the end of every run.
 
 Say that Jenkins mounts the Docker socket, which is root on the host, and so runs only on your own machine ([SECURITY.md](../SECURITY.md#jenkins-and-kubernetes-phase-5)).
 
