@@ -133,7 +133,6 @@ The admin sign-in password is in `docker/secrets/surge_admin_password`. Store a 
 On AWS? [AWS.md](AWS.md) replaces the IAM user and its keys with an instance role, and covers SES, the security group and teardown.
 
 1. Create the bucket yourself. The service creates it only if it is missing, and the IAM user below has no right to do that.
-
 2. Turn on Block Public Access (all four settings), default encryption (SSE-S3) and versioning.
 3. Create an IAM user for Surge with only this policy, then put its keys in the two files from step 4:
 
