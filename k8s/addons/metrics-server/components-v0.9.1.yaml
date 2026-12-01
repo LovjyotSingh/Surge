@@ -1,5 +1,5 @@
 # Vendored, unmodified, from https://github.com/kubernetes-sigs/metrics-server/releases/download/v0.9.1/components.yaml
-# SHA-256 of the upstream file (the lines of this header excluded): \3c7f57cdbee0f57fb0259a150e8f6d6cb4f29d72d1aa5dce8803151dd6d4c2a1
+# SHA-256 of the upstream file (the lines of this header excluded): 3c7f57cdbee0f57fb0259a150e8f6d6cb4f29d72d1aa5dce8803151dd6d4c2a1
 # To upgrade: download the new release file, check its SHA-256, replace this file and the name in kustomization.yaml.
 apiVersion: v1
 kind: ServiceAccount
