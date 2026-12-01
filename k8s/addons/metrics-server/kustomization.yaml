@@ -1,5 +1,5 @@
-# metrics-server for kubectl top and the HorizontalPodAutoscaler (Task 3). The release manifest of v0.9.1, with two
-# changes:
+# metrics-server for kubectl top and the HorizontalPodAutoscaler (Task 3). The release manifest of v0.9.1, vendored
+# unmodified as components-v0.9.1.yaml (its header has the source URL and SHA-256), with two changes:
 #   - --kubelet-insecure-tls: kind's kubelet serves a self-signed certificate that metrics-server cannot verify.
 #     Acceptable on a local cluster only.
 #   - the image pinned by digest (the manifest names it by tag).
@@ -9,7 +9,7 @@ apiVersion: kustomize.config.k8s.io/v1beta1
 kind: Kustomization
 
 resources:
-  - https://github.com/kubernetes-sigs/metrics-server/releases/download/v0.9.1/components.yaml
+  - components-v0.9.1.yaml
 
 images:
   - name: registry.k8s.io/metrics-server/metrics-server
