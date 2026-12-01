@@ -1,0 +1,26 @@
+# Served to every service started with SPRING_PROFILES_ACTIVE=kubernetes (a kind or other Kubernetes cluster).
+# No Eureka server runs there: Kubernetes Services already give each deployment one stable DNS name, so the
+# services find each other through Spring Cloud's simple discovery client (fixed instances) and the load balancer
+# resolves lb://<service> and http://<service> against the entries below. Each pod also sets
+# EUREKA_CLIENT_ENABLED=false in its own environment, because StoreCredentials runs before this file arrives.
+# No ${...} placeholders and no secrets here (config-repo rule).
+eureka:
+  client:
+    enabled: false
+
+spring:
+  cloud:
+    discovery:
+      client:
+        simple:
+          instances:
+            auth-service:
+              - uri: http://auth-service:8082
+            booking-service:
+              - uri: http://booking-service:8081
+            catalog-service:
+              - uri: http://catalog-service:8083
+            payment-service:
+              - uri: http://payment-service:8084
+            notification-service:
+              - uri: http://notification-service:8086

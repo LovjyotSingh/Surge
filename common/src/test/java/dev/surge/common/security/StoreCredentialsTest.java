@@ -156,6 +156,29 @@ class StoreCredentialsTest {
                 .run(context -> assertThat(context).hasNotFailed());
     }
 
+    /** Kubernetes: no Eureka server exists, so EUREKA_CLIENT_ENABLED=false removes only the Eureka requirement. */
+    @Test
+    void prodWithEurekaClientDisabledNeedsNoEurekaCredentials() {
+        runner.withPropertyValues("spring.application.name=payment-service", "surge.env=prod",
+                "eureka.client.enabled=false", "spring.cloud.config.username=config",
+                "spring.cloud.config.password=config-secret")
+                .run(context -> assertThat(context).hasNotFailed());
+        // only Eureka is waived: the config server's credentials are still required
+        runner.withPropertyValues("spring.application.name=payment-service", "surge.env=prod",
+                "eureka.client.enabled=false")
+                .run(context -> assertThat(context.getStartupFailure()).rootCause()
+                        .hasMessageContaining("Config server").message().doesNotContain("Eureka"));
+    }
+
+    @Test
+    void prodWithEurekaClientEnabledStillNeedsEurekaCredentials() {
+        runner.withPropertyValues("spring.application.name=payment-service", "surge.env=prod",
+                "eureka.client.enabled=true", "spring.cloud.config.username=config",
+                "spring.cloud.config.password=config-secret")
+                .run(context -> assertThat(context.getStartupFailure()).rootCause()
+                        .hasMessageStartingWith(REFUSAL).hasMessageContaining("Eureka: set EUREKA_USER"));
+    }
+
     /**
      * Every service's own application.yml, with no environment variables: it needs no credentials in dev, sends the
      * development Eureka and config-server credentials (the ones discovery and config-server accept in dev), and is

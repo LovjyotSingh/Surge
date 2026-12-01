@@ -51,7 +51,11 @@ class ConfigServerTest {
 
     /** Flattens every property source of the served environment (first source wins, as in a client). */
     private Map<String, String> served(String application) throws Exception {
-        HttpResponse<String> response = get("/" + application + "/default", DEV_CREDENTIALS);
+        return served(application, "default");
+    }
+
+    private Map<String, String> served(String application, String profile) throws Exception {
+        HttpResponse<String> response = get("/" + application + "/" + profile, DEV_CREDENTIALS);
         assertThat(response.statusCode()).isEqualTo(200);
         JsonNode sources = JSON.readTree(response.body()).get("propertySources");
         Map<String, String> flat = new HashMap<>();
@@ -78,5 +82,30 @@ class ConfigServerTest {
         System.out.println("OBSERVED defaultZone = " + shared.get("eureka.client.service-url.defaultZone"));
         assertThat(shared.keySet()).noneMatch(k -> k.contains("defaultZone"));
         assertThat(shared.values()).noneMatch(v -> v.contains("${"));
+    }
+
+    /** Kubernetes has no Eureka: every service finds the others through the Kubernetes Services' DNS names. */
+    @Test
+    void kubernetesProfileReplacesEurekaWithFixedInstancesForEveryService() throws Exception {
+        Map<String, String> instances = Map.of(
+                "auth-service", "http://auth-service:8082",
+                "booking-service", "http://booking-service:8081",
+                "catalog-service", "http://catalog-service:8083",
+                "payment-service", "http://payment-service:8084",
+                "notification-service", "http://notification-service:8086");
+        for (String application : List.of("gateway", "auth-service", "booking-service", "catalog-service",
+                "payment-service", "notification-service")) {
+            Map<String, String> served = served(application, "kubernetes");
+            assertThat(served).as(application).containsEntry("eureka.client.enabled", "false");
+            instances.forEach((name, uri) -> assertThat(served).as(application + " " + name)
+                    .containsEntry("spring.cloud.discovery.client.simple.instances." + name + "[0].uri", uri));
+            assertThat(served.values()).as(application).noneMatch(v -> v.contains("${"));
+        }
+    }
+
+    @Test
+    void theDefaultProfileKeepsEurekaOn() throws Exception {
+        assertThat(served("gateway")).doesNotContainKey("eureka.client.enabled")
+                .doesNotContainKey("spring.cloud.discovery.client.simple.instances.booking-service[0].uri");
     }
 }
