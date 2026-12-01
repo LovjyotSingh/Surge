@@ -6,6 +6,9 @@
 # Needs the platform deployed (scripts/k8s/deploy.sh). Do not run it during a smoke or load run (ruling P5-R5): a probe
 # pod labelled like a workload can briefly match that workload's Service.
 #
+# The host needs a route to the internet: checks (c), (d) and (f) connect to 1.1.1.1:443 (blocked for gateway and booking,
+# open for auth and notification), so on a machine with no outbound access the (f) checks fail.
+#
 # Variables: SURGE_KIND_CLUSTER (surge).
 set -euo pipefail
 source "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
@@ -43,7 +46,7 @@ probe() {
     local overrides
     overrides=$(printf '{"spec":{"automountServiceAccountToken":false,"activeDeadlineSeconds":%s,"securityContext":{"runAsNonRoot":true,"runAsUser":65534,"runAsGroup":65534,"seccompProfile":{"type":"RuntimeDefault"}},"containers":[{"name":"%s","image":"%s","command":["sh","-c","sleep 3; for t; do ( if nc -z -w 3 ${t%%:*} ${t##*:} > /dev/null 2>&1; then echo $t open; else echo $t closed; fi ) & done; wait","sh"%s],"securityContext":{"allowPrivilegeEscalation":false,"readOnlyRootFilesystem":true,"capabilities":{"drop":["ALL"]}},"resources":{"requests":{"cpu":"10m","memory":"8Mi"},"limits":{"cpu":"100m","memory":"32Mi"}}}]}}' \
         "$deadline" "$name" "$IMAGE" "$args")
-    kc -n "$SURGE_NAMESPACE" run "$name" --image="$IMAGE" --restart=Never "${labels[@]}" --overrides="$overrides" > /dev/null
+    kc -n "$SURGE_NAMESPACE" run "$name" --image="$IMAGE" --restart=Never ${labels[@]+"${labels[@]}"} --overrides="$overrides" > /dev/null
     local phase="" i
     for ((i = 0; i < 150; i++)); do
         phase=$(kc -n "$SURGE_NAMESPACE" get pod "$name" -o jsonpath='{.status.phase}' 2> /dev/null || true)

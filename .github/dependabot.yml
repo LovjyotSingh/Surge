@@ -60,6 +60,15 @@ updates:
       docker-minor-patch:
         update-types: [minor, patch]
 
+  # The local Jenkins image's base (the plugins and the three downloaded tools in this Dockerfile are pinned by hand).
+  - package-ecosystem: docker
+    directory: /tools/jenkins
+    schedule:
+      interval: weekly
+    groups:
+      docker-minor-patch:
+        update-types: [minor, patch]
+
   # The store and dev-tool images in compose.yaml and its overlays (mysql, redis, kafka, rabbitmq,
   # elasticsearch, mailpit, s3mock), each pinned by tag and digest.
   - package-ecosystem: docker-compose
@@ -69,3 +78,8 @@ updates:
     groups:
       compose-minor-patch:
         update-types: [minor, patch]
+
+# Not covered (no Dependabot ecosystem reads them): the Jenkinsfile's Maven image and TRIVY_IMAGE, the Jenkins plugins and
+# tool versions, the kubeconform image and metrics-server manifest in scripts/k8s and k8s/addons. They change by hand. The
+# images under k8s/ copy compose*.yaml's tags and digests: scripts/k8s/validate.sh (CI job "kubernetes") fails when the
+# two differ, so merge Dependabot's Compose bump together with the matching k8s/ edit.

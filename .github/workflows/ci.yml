@@ -198,6 +198,52 @@ jobs:
             exit 1
           fi
 
+      # Phase 5: the Jenkins file publishes one port, on 127.0.0.1 only. The AWS overlay (on top of the production one)
+      # publishes only 80 and 443, starts no development service, mounts no S3 key file, and gives notification-service
+      # the instance role with no S3 endpoint override (real AWS).
+      - name: Check the Jenkins and AWS overlays
+        shell: bash
+        env:
+          MAIL_HOST: email-smtp.eu-west-1.amazonaws.com
+          MAIL_USERNAME: ci
+          MAIL_FROM: Surge <no-reply@example.com>
+          PUBLIC_BASE_URL: https://surge.example.com
+          SURGE_SERVER_NAME: surge.example.com
+        run: |
+          ports() {
+            jq -r '.services | to_entries[] | select(.value.ports != null) | .key as $s
+                   | .value.ports[] | "($s) (.host_ip // "0.0.0.0"):(.published)->(.target)"'
+          }
+          published=$(docker compose -f compose.jenkins.yaml config --format json | ports)
+          echo "$published"
+          if [ "$published" != "jenkins 127.0.0.1:8091->8080" ]; then
+            echo "::error::compose.jenkins.yaml must publish only 127.0.0.1:8091"
+            exit 1
+          fi
+          aws=$(docker compose -f compose.yaml -f compose.prod.yaml -f compose.aws.yaml --profile core --profile platform             config --format json)
+          published=$(ports <<< "$aws")
+          echo "$published"
+          if [ "$published" != $'web 0.0.0.0:80->8080\nweb 0.0.0.0:443->8443' ]; then
+            echo "::error::compose.aws.yaml (with the production overlay) must publish only web on 80 and 443"
+            exit 1
+          fi
+          dev=$(jq -r '.services | keys[] | select(test("^(mailpit|s3mock|loadtest|smoke)$"))' <<< "$aws")
+          if [ -n "$dev" ]; then
+            echo "::error::compose.aws.yaml must not start development services: $dev"
+            exit 1
+          fi
+          keys=$(jq -r '.services | to_entries[] | select(.value.secrets != null) | .key as $s
+                        | .value.secrets[] | select(.source == "s3_access_key" or .source == "s3_secret_key") | $s' <<< "$aws")
+          if [ -n "$keys" ]; then
+            echo "::error::compose.aws.yaml must not mount the S3 key files (the instance role is used): $keys"
+            exit 1
+          fi
+          creds=$(jq -r '.services["notification-service"].environment | "(.S3_CREDENTIALS)|(.S3_ENDPOINT)"' <<< "$aws")
+          if [ "$creds" != "instance-role|" ]; then
+            echo "::error::compose.aws.yaml needs S3_CREDENTIALS=instance-role and a blank S3_ENDPOINT, got: $creds"
+            exit 1
+          fi
+
       # Phase 3: the observability overlay is valid with every profile. All it adds to the development overlay's
       # published ports is its five UIs, and every published port of that stack is on 127.0.0.1.
       - name: Check the observability overlay

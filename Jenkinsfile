@@ -53,7 +53,8 @@ pipeline {
         // This job runs in a container: join the Docker network "kind" and use the internal kubeconfig (lib.sh).
         SURGE_KIND_INTERNAL = '1'
         SURGE_IMAGE_TAG = "jenkins-${BUILD_NUMBER}"
-        // Same Trivy as ci.yml (trivy-action v0.36.0 runs v0.70.0), as the image it is published as.
+        // Same Trivy as ci.yml (trivy-action v0.36.0 runs v0.70.0), as the image it is published as. No Dependabot ecosystem
+        // reads a Jenkinsfile: this image and the Maven image of the Backend stage are updated by hand, with docker/service.Dockerfile.
         TRIVY_IMAGE = 'aquasec/trivy:0.70.0@sha256:be1190afcb28352bfddc4ddeb71470835d16462af68d310f9f4bca710961a41e'
         // The group that owns the Docker socket here: the build agents join it to use the socket too.
         DOCKER_GID = sh(returnStdout: true, script: 'stat -c %g /var/run/docker.sock').trim()
