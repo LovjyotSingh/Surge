@@ -2,8 +2,8 @@
 # No Eureka server runs there: Kubernetes Services already give each deployment one stable DNS name, so the
 # services find each other through Spring Cloud's simple discovery client (fixed instances) and the load balancer
 # resolves lb://<service> and http://<service> against the entries below. Each pod also sets
-# EUREKA_CLIENT_ENABLED=false in its own environment, because StoreCredentials runs before this file arrives.
-# No ${...} placeholders and no secrets here (config-repo rule).
+# EUREKA_CLIENT_ENABLED=false in its own environment, because the start-up store check runs before this file
+# arrives. Nothing sensitive and no ${...} placeholders here (config-repo rule, checked in CI).
 eureka:
   client:
     enabled: false

@@ -70,7 +70,10 @@ class TicketWorkflowTest extends TicketTestBase {
         byte[] stored = store.get(orderId).orElseThrow();
         assertThat(stored).isEqualTo(mailedPdf);
         await().atMost(TIMEOUT).untilAsserted(() -> {
-            Ticket row = tickets.findById(orderId).orElseThrow();
+            // An AssertionError, not orElseThrow()'s NoSuchElementException: untilAsserted retries only on
+            // assertion failures, and the row can land a moment after the email.
+            Ticket row = tickets.findById(orderId)
+                    .orElseThrow(() -> new AssertionError("ticket row for order " + orderId + " not saved yet"));
             assertThat(row.getUserId()).isEqualTo("u-1");
             assertThat(row.getEventId()).isEqualTo(3L);
             assertThat(row.getS3Key()).isEqualTo("tickets/" + orderId + ".pdf");
