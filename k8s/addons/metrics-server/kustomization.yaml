@@ -1,8 +1,9 @@
 # metrics-server for kubectl top and the HorizontalPodAutoscaler (Task 3). The release manifest of v0.9.1, vendored
-# unmodified as components-v0.9.1.yaml (its header has the source URL and SHA-256), with two changes:
+# unmodified as components-v0.9.1.yaml (its header has the source URL and SHA-256), with three changes:
 #   - --kubelet-insecure-tls: kind's kubelet serves a self-signed certificate that metrics-server cannot verify.
 #     Acceptable on a local cluster only.
 #   - the image pinned by digest (the manifest names it by tag).
+#   - a pod-level securityContext (see the last patch).
 # Applied by scripts/k8s/up.sh into kube-system, which is not under the Pod Security "restricted" rules of namespace
 # surge.
 apiVersion: kustomize.config.k8s.io/v1beta1
@@ -24,3 +25,15 @@ patches:
       - op: add
         path: /spec/template/spec/containers/0/args/-
         value: --kubelet-insecure-tls
+  # Trivy KSV-0118 (HIGH) wants a pod-level securityContext; upstream sets only the container's. Same values as the
+  # container's (it already runs as user 1000 with the RuntimeDefault seccomp profile), so nothing changes at runtime.
+  - target:
+      kind: Deployment
+      name: metrics-server
+    patch: |-
+      - op: add
+        path: /spec/template/spec/securityContext
+        value:
+          runAsNonRoot: true
+          seccompProfile:
+            type: RuntimeDefault

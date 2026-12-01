@@ -248,6 +248,32 @@ jobs:
           docker run --rm -v "$PWD/docker/observability/alertmanager:/etc/alertmanager:ro" \
             --entrypoint amtool "$alertmanager" check-config /etc/alertmanager/alertmanager.yml
 
+  # Every kustomization under k8s/ renders and passes kubeconform -strict against the Kubernetes schemas
+  # (scripts/k8s/validate.sh). Needs only Docker and kubectl, which ubuntu-latest has. The kubeconform image is pinned
+  # by digest inside the script. GITHUB_TOKEN is for the script's one api.github.com fallback call.
+  kubernetes:
+    name: Kubernetes manifests (kustomize, kubeconform)
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+        with:
+          persist-credentials: false
+
+      # kubectl comes with the runner image. Print it, and stop on a very old one (below 1.32.0), so a stale runner
+      # image fails loudly instead of rendering differently. Developed against 1.36.
+      - name: kubectl version
+        shell: bash
+        run: |
+          kubectl version --client
+          v=$(kubectl version --client -o json | jq -r '.clientVersion.gitVersion' | sed 's/^v//')
+          printf '%s\n' 1.32.0 "$v" | sort -VC || { echo "::error::kubectl $v is older than 1.32.0"; exit 1; }
+
+      - name: Render and validate every kustomization
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: bash scripts/k8s/validate.sh
+
   config-repo-secrets:
     name: config-repo holds no secrets
     runs-on: ubuntu-latest

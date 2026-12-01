@@ -120,15 +120,38 @@ jobs:
           severity: HIGH,CRITICAL
           exit-code: '1'
 
-      # Advisory until a CI run shows the hardened Dockerfiles clean; then set exit-code to '1'.
-      - name: Trivy misconfiguration (advisory)
+      # Gating since the hardened Dockerfiles, Compose files and Kubernetes manifests scan clean. A deliberate
+      # finding goes in a path-scoped .trivyignore.yaml with a one-line reason, never a bare ID.
+      - name: Trivy misconfiguration (gating)
         uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
         with:
           scan-type: fs
           scan-ref: .
           scanners: misconfig
+          trivyignores: .trivyignore.yaml
           severity: HIGH,CRITICAL
-          exit-code: '0'
+          exit-code: '1'
+
+      # The manifests as kubectl applies them: the kind overlay after Kustomize has merged the base, the patches and
+      # the generators, and the metrics-server addon (its vendored file is ignored by path in .trivyignore.yaml, so the
+      # rendered result is what gets checked). Secrets are never rendered (scripts/k8s/up.sh creates them).
+      - name: Render the kind overlay and the metrics-server addon
+        run: |
+          kubectl version --client
+          {
+            kubectl kustomize --load-restrictor=LoadRestrictionsNone k8s/overlays/kind
+            echo '---'
+            kubectl kustomize --load-restrictor=LoadRestrictionsNone k8s/addons/metrics-server
+          } > "$RUNNER_TEMP/kind.yaml"
+          test -s "$RUNNER_TEMP/kind.yaml"
+
+      - name: Trivy misconfiguration, rendered manifests (gating)
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
+        with:
+          scan-type: config
+          scan-ref: ${{ runner.temp }}/kind.yaml
+          severity: HIGH,CRITICAL
+          exit-code: '1'
 
       # Image vulnerability scans live in ci.yml (`images` job): each image is built there and scanned
       # from the local daemon (HIGH/CRITICAL, ignore-unfixed, gating).

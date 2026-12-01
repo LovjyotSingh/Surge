@@ -21,7 +21,9 @@ schema_version() {
         echo "$MAX_VERSION"
         return
     fi
-    curl -fsS https://api.github.com/repos/yannh/kubernetes-json-schema/git/trees/master \
+    # GITHUB_TOKEN (set by CI) lifts the unauthenticated limit of 60 API requests an hour per IP, which a shared runner
+    # can reach. Only this api.github.com call sends it.
+    curl -fsS ${GITHUB_TOKEN:+-H "Authorization: Bearer $GITHUB_TOKEN"} https://api.github.com/repos/yannh/kubernetes-json-schema/git/trees/master \
         | grep -oE '"path": *"v[0-9]+\.[0-9]+\.[0-9]+"' | grep -oE '[0-9]+\.[0-9]+\.[0-9]+' \
         | { cat; echo "$MAX_VERSION"; } | sort -Vu | grep -x -B1 "$MAX_VERSION" | head -n 1
 }

@@ -1,0 +1,9 @@
+# Deliberate Trivy findings. One entry per finding, scoped to a path, each with its reason. A bare ID is never ignored.
+misconfigurations:
+  # The vendored upstream release manifest of metrics-server, kept byte for byte so its SHA-256 can be checked. Its
+  # kustomization.yaml adds the pod-level securityContext this check wants, and security.yml scans that rendered
+  # addon too (clean), so the deployed Deployment is covered.
+  - id: KSV-0118
+    paths:
+      - k8s/addons/metrics-server/components-v0.9.1.yaml
+    statement: vendored upstream manifest, the rendered addon with the pod securityContext patch is scanned instead
