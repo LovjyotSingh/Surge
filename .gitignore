@@ -29,3 +29,6 @@ docs/superpowers/
 
 # scripts/k8s/deploy.sh: its temporary overlay (removed when the script ends)
 k8s/overlays/.deploy.*/
+
+# scripts/k8s/smoke.sh: its temporary overlay (removed when the script ends)
+k8s/jobs/.smoke.*/

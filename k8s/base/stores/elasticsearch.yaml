@@ -44,6 +44,8 @@ spec:
       containers:
         - name: elasticsearch
           image: docker.elastic.co/elasticsearch/elasticsearch:9.2.8@sha256:f6c331bc14f54c32ce956d0f35cf17a2d302214bdf89b7234e5c9ada09602357
+          # No pids limit here, unlike compose.yaml's `pids_limit: 1024`: a pod spec has no per-pod process limit (the kubelet
+          # offers a node-wide one, podPidsLimit, which is not set per workload).
           # The image's entrypoint writes the keystore into the config directory: copy the image's config to /tmp
           # (an emptyDir: fresh with each pod, but it survives a restart of the container, so it is emptied first: the
           # keystore command refuses to overwrite the old one) so the root file system can stay read-only. ELASTIC_PASSWORD (it sets

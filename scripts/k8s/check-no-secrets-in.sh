@@ -5,10 +5,10 @@
 # (d, p, q, dp, dq, qi) of the .jwk files. Exit 0 if none does.
 # A value is handed to grep on its standard input, so it is never on a command line.
 set -euo pipefail
+# The path is made absolute before lib.sh changes into the repository root, so a relative LOGFILE keeps working.
+[ $# -eq 1 ] && [ -r "$1" ] || { echo "usage: check-no-secrets-in.sh LOGFILE" >&2; exit 1; }
+log=$(cd "$(dirname "$1")" && pwd)/$(basename "$1")
 source "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
-
-[ $# -eq 1 ] && [ -r "$1" ] || die "usage: check-no-secrets-in.sh LOGFILE"
-log=$1
 [ -d "$SURGE_SECRETS_DIR" ] || die "$SURGE_SECRETS_DIR does not exist"
 
 found=0

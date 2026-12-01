@@ -1,9 +1,10 @@
 #!/usr/bin/env bash
 # Shared by scripts/k8s/*.sh (source it, do not run it). Runs unchanged on Git Bash for Windows and on Linux.
 #
-# Every script reaches the cluster through k8s_setup and kc below. Nothing else may call kubectl directly, so how the
+# Every script reaches the cluster through k8s_setup and kc below. No other kubectl call touches a cluster, so how the
 # cluster is reached (the context kind-<name> in the default kubeconfig, or with SURGE_KIND_INTERNAL=1, inside a
-# container, the Docker "kind" network and `kind get kubeconfig --internal`) changes in one place.
+# container, the Docker "kind" network and `kind get kubeconfig --internal`) changes in one place. The exemptions are
+# kust (`kubectl kustomize` renders files and needs no cluster) and the kind and docker commands, which are not kubectl.
 
 # Git Bash would turn an argument that starts with a slash (a path inside a container) into a Windows path.
 export MSYS_NO_PATHCONV=1
@@ -21,7 +22,7 @@ SURGE_NAMESPACE=surge
 SURGE_KIND_INTERNAL=${SURGE_KIND_INTERNAL:-}
 
 # The one-shot Jobs of the stores. A Job's pod template cannot be changed in place, so deploy.sh deletes the finished
-
+# ones and applies them again on every run.
 SURGE_INIT_JOBS=(kafka-init es-init)
 
 info() { printf '%s\n' "$*"; }
@@ -37,7 +38,10 @@ cluster_exists() {
 }
 
 # The single setup point (ruling P5-R1). Call it once, after the cluster exists and before the first kc. It makes
-# sure the kubeconfig has the context kind-<name> (idempotent) and fixes which context kc uses.
+# sure the kubeconfig has the context kind-<name> (idempotent) and fixes which context kc uses. On a developer machine
+# `kind export kubeconfig` also makes kind-<name> the current context of ~/.kube/config (kind does that on every export),
+# so a later plain `kubectl` talks to the local cluster; `kubectl config use-context` switches back. Internal mode
+# (Jenkins) leaves the default kubeconfig alone.
 k8s_setup() {
     cluster_exists || die "kind cluster '$SURGE_KIND_CLUSTER' does not exist (run scripts/k8s/up.sh first)"
     if [ -n "$SURGE_KIND_INTERNAL" ]; then
@@ -68,7 +72,7 @@ k8s_setup_internal() {
     export KUBECONFIG="$SURGE_KUBECONFIG"
 }
 
-# kubectl against the surge cluster, whatever the current context of the user's kubeconfig is.
+# kubectl against the surge cluster, whatever the current context of the user's kubeconfig was before k8s_setup.
 kc() {
     kubectl --context "$SURGE_KUBE_CONTEXT" "$@"
 }

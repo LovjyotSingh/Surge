@@ -13,6 +13,9 @@ metadata:
     app.kubernetes.io/part-of: surge
     app.kubernetes.io/component: platform
 spec:
+  # Always None here: scripts/k8s/smoke.sh pins ClientIP for a run and sets it back, and an interrupted run would leave
+  # the pin. Every deploy (a client-side apply) now resets it, because the field is part of the applied manifest.
+  sessionAffinity: None
   selector:
     app.kubernetes.io/name: booking-service
   ports:

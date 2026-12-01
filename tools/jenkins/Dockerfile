@@ -9,6 +9,8 @@ FROM jenkins/jenkins:2.580.3-lts-jdk21@sha256:161ec15b027ea80911256552191034bf2a
 # Root only for the installs below; the last instruction switches back to the jenkins user.
 USER root
 
+# Every download below is the linux/amd64 build (an x86-64 host or Docker Desktop on one). An arm64 host needs the arm64
+# URLs and their own checksums.
 # Docker CLI: the static client from download.docker.com, version of the daemon this was built against (29.9.3). Docker
 # publishes no checksum file for it, so this SHA-256 was COMPUTED from the downloaded file on 2026-12-01, not taken
 # from a publisher. It pins the bytes: a different file under the same URL fails the build.
@@ -35,8 +37,9 @@ RUN set -eux; \
     # The Maven cache volume (compose.jenkins.yaml) is created from this directory, so it starts owned by jenkins.
     mkdir -p /var/maven-cache && chown jenkins:jenkins /var/maven-cache
 
-# Plugins, every one pinned (plugins.txt). jenkins-plugin-cli also installs their dependencies, at the versions the
-# plugins ask for (only the nine lines of plugins.txt are pinned; their dependencies float within what those require).
+# Plugins (plugins.txt): only the nine top-level plugins are pinned. jenkins-plugin-cli also installs their dependencies,
+# and those resolve to the newest versions compatible with Jenkins 2.580.3 at build time, so a rebuild on another day can
+# differ in them.
 COPY --chown=jenkins:jenkins plugins.txt /usr/share/jenkins/ref/plugins.txt
 RUN jenkins-plugin-cli --plugin-file /usr/share/jenkins/ref/plugins.txt
 

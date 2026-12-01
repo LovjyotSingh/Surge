@@ -2,8 +2,8 @@
 # by hand in the UI.
 jenkins:
   systemMessage: "Surge: local Jenkins. The pipeline mirrors .github/workflows/ci.yml and deploys to a throwaway kind cluster."
-  # Two executors on the built-in node: the pipeline runs one build at a time (disableConcurrentBuilds), the second
-  # executor serves the docker agents of a stage.
+  # Two executors on the built-in node: the pipeline runs one build at a time (disableConcurrentBuilds). The second is
+  # spare: the docker agents of a stage use `reuseNode true`, so they run on the build's own executor.
   numExecutors: 2
   # No agents connect to this controller: the JNLP port stays off.
   slaveAgentPort: -1
@@ -30,7 +30,7 @@ jenkins:
     loggedInUsersCanDoAnything:
       allowAnonymousRead: false
 
-# No setup wizard: the Dockerfile's image runs with -Djenkins.install.runSetupWizard=false (compose.jenkins.yaml).
+# No setup wizard: compose.jenkins.yaml starts Jenkins with JAVA_OPTS=-Djenkins.install.runSetupWizard=false.
 
 jobs:
   - script: >

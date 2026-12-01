@@ -24,11 +24,11 @@ missing=()
 while read -r _ pairs; do
     for pair in $pairs; do
         file=${pair#*=}
-        [ -s "$SURGE_SECRETS_DIR/$file" ] || missing+=("$file")
+        [ -r "$SURGE_SECRETS_DIR/$file" ] && [ -s "$SURGE_SECRETS_DIR/$file" ] || missing+=("$file")
     done
 done < <(secret_table)
 if [ ${#missing[@]} -gt 0 ]; then
-    die "$SURGE_SECRETS_DIR lacks: $(printf '%s\n' "${missing[@]}" | sort -u | tr '\n' ' ')- run docker/gen-secrets.sh first"
+    die "$SURGE_SECRETS_DIR lacks (or cannot read, on Linux check that your user may read the files): $(printf '%s\n' "${missing[@]}" | sort -u | tr '\n' ' ')- run docker/gen-secrets.sh first"
 fi
 [ -r "$SURGE_ENV_FILE" ] || die "$SURGE_ENV_FILE does not exist: run docker/gen-secrets.sh first"
 

@@ -24,7 +24,13 @@ trap 'rm -rf "$work"' EXIT
 # Which surge images does the overlay name? Then a temporary overlay on top of it sets their tag. The smoke Job is not
 # part of the overlay (scripts/k8s/smoke.sh applies it) but its image is loaded here, together with the others.
 overlay=k8s/overlays/kind
-images=$({ kust "$overlay"; kust k8s/jobs/smoke; } | grep -oE 'image: "?surge/[a-z0-9-]+' | sed -E 's/image: "?//' | sort -u || true)
+# Rendered one at a time, so a broken kustomization stops the script here (set -e) instead of showing up later as an
+# ErrImageNeverPull.
+rendered_overlay=$(kust "$overlay")
+rendered_smoke=$(kust k8s/jobs/smoke)
+images=$(printf '%s
+%s
+' "$rendered_overlay" "$rendered_smoke" | grep -oE 'image: "?surge/[a-z0-9-]+' | sed -E 's/image: "?//' | sort -u || true)
 {
     printf 'apiVersion: kustomize.config.k8s.io/v1beta1\nkind: Kustomization\nresources:\n  - ../kind\n'
     if [ -n "$images" ]; then
