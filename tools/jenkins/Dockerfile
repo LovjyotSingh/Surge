@@ -32,8 +32,6 @@ RUN set -eux; \
     echo "${KIND_SHA256}  /usr/local/bin/kind" | sha256sum -c -; \
     chmod 0755 /usr/local/bin/kubectl /usr/local/bin/kind /usr/local/bin/docker; \
     rm -f docker.tgz; \
-    # Cloning file:///repo (a local run) reads a repository another user owns: git refuses that unless it is listed.
-    git config --system --add safe.directory /repo; \
     # The Maven cache volume (compose.jenkins.yaml) is created from this directory, so it starts owned by jenkins.
     mkdir -p /var/maven-cache && chown jenkins:jenkins /var/maven-cache
 
@@ -41,6 +39,10 @@ RUN set -eux; \
 # plugins ask for.
 COPY --chown=jenkins:jenkins plugins.txt /usr/share/jenkins/ref/plugins.txt
 RUN jenkins-plugin-cli --plugin-file /usr/share/jenkins/ref/plugins.txt
+
+# A local run clones file:///repo, a repository the jenkins user does not own (it is a read-only mount of your
+# checkout). Git refuses that unless the directory is listed; it names the .git directory.
+RUN git config --system --add safe.directory /repo/.git
 
 # Configuration as Code: the security realm, the executors and the `surge` job (casc.yaml reads SURGE_REPO_URL and
 # SURGE_BRANCH from the environment and the admin password from the Docker secret jenkins_admin_password).

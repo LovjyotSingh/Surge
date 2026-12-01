@@ -53,9 +53,6 @@ pipeline {
         // This job runs in a container: join the Docker network "kind" and use the internal kubeconfig (lib.sh).
         SURGE_KIND_INTERNAL = '1'
         SURGE_IMAGE_TAG = "jenkins-${BUILD_NUMBER}"
-        // Mounted read-only into the Jenkins container (compose.jenkins.yaml). Never copied into the workspace.
-        SURGE_SECRETS_DIR = '/surge-secrets'
-        SURGE_ENV_FILE = '/surge-env/.env'
         // Same Trivy as ci.yml (trivy-action v0.36.0 runs v0.70.0), as the image it is published as.
         TRIVY_IMAGE = 'aquasec/trivy:0.70.0@sha256:be1190afcb28352bfddc4ddeb71470835d16462af68d310f9f4bca710961a41e'
         // The group that owns the Docker socket here: the build agents join it to use the socket too.
@@ -191,6 +188,14 @@ pipeline {
 
         stage('Deploy to kind') {
             options { timeout(time: 30, unit: 'MINUTES') }
+            // Mounted read-only into the Jenkins container (compose.jenkins.yaml), never copied into the workspace. Set
+            // here and not for the whole pipeline: the docker agents of stages 2 and 3 receive every pipeline variable,
+            // and the Spring services read a variable of the SAME NAME (a directory of files named after variables), so
+            // the backend tests would read docker/secrets as if it were one.
+            environment {
+                SURGE_SECRETS_DIR = '/surge-secrets'
+                SURGE_ENV_FILE = '/surge-env/.env'
+            }
             steps {
                 // up.sh creates the cluster surge-ci and its Secrets from /surge-secrets, deploy.sh loads the images
                 // surge/*:jenkins-N into it and waits until everything is available.
