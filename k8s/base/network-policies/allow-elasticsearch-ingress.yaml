@@ -1,0 +1,17 @@
+# elasticsearch: catalog-service and the es-init Job that creates its index and user (Compose's data-search network).
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: allow-elasticsearch-ingress
+  labels: { app.kubernetes.io/part-of: surge }
+spec:
+  podSelector:
+    matchLabels: { app.kubernetes.io/name: elasticsearch }
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        - podSelector:
+            matchExpressions:
+              - { key: app.kubernetes.io/name, operator: In, values: [catalog-service,es-init] }
+      ports:
+        - { protocol: TCP, port: 9200 }

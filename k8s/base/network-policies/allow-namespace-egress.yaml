@@ -1,0 +1,14 @@
+# Every pod may open connections to any pod in this namespace. Who is let in is decided by the ingress policies of the
+# target, one per workload, so each connection needs both halves (the same rule as Compose: a container reaches only
+# the networks it joined, and the other side is on that network).
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: allow-namespace-egress
+  labels: { app.kubernetes.io/part-of: surge }
+spec:
+  podSelector: {}
+  policyTypes: [Egress]
+  egress:
+    - to:
+        - podSelector: {}

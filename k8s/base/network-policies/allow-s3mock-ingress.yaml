@@ -1,0 +1,17 @@
+# s3mock (the dev-only S3 stand-in, added by the kind overlay): notification-service keeps the ticket PDFs there. The
+# policy is in base so that every overlay is covered; where no such pod exists it selects nothing.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: allow-s3mock-ingress
+  labels: { app.kubernetes.io/part-of: surge }
+spec:
+  podSelector:
+    matchLabels: { app.kubernetes.io/name: s3mock }
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        - podSelector:
+            matchLabels: { app.kubernetes.io/name: notification-service }
+      ports:
+        - { protocol: TCP, port: 9090 }

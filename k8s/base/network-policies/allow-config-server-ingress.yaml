@@ -1,0 +1,19 @@
+# config-server accepts connections from every Spring service (Compose's app network): each one fetches its remote
+# configuration at start, and the wait-for-config-server init container of each pod calls it before the service starts.
+# web is not a Spring service and does not reach it.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: allow-config-server-ingress
+  labels: { app.kubernetes.io/part-of: surge }
+spec:
+  podSelector:
+    matchLabels: { app.kubernetes.io/name: config-server }
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        - podSelector:
+            matchExpressions:
+              - { key: app.kubernetes.io/name, operator: In, values: [auth-service,payment-service,catalog-service,booking-service,notification-service,gateway] }
+      ports:
+        - { protocol: TCP, port: 8888 }

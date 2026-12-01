@@ -1,0 +1,16 @@
+# notification-service: the gateway (its route). No other service calls it: it reacts to Kafka and RabbitMQ messages.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: allow-notification-service-ingress
+  labels: { app.kubernetes.io/part-of: surge }
+spec:
+  podSelector:
+    matchLabels: { app.kubernetes.io/name: notification-service }
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        - podSelector:
+            matchLabels: { app.kubernetes.io/name: gateway }
+      ports:
+        - { protocol: TCP, port: 8086 }

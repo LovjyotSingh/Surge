@@ -1,0 +1,16 @@
+# redis (inventory and holds): booking-service only (Compose's data-redis network).
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: allow-redis-ingress
+  labels: { app.kubernetes.io/part-of: surge }
+spec:
+  podSelector:
+    matchLabels: { app.kubernetes.io/name: redis }
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        - podSelector:
+            matchLabels: { app.kubernetes.io/name: booking-service }
+      ports:
+        - { protocol: TCP, port: 6379 }

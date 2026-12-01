@@ -1,0 +1,25 @@
+# The network policies: default deny, then one file for each thing that is let through. Included by ../kustomization.yaml.
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+
+resources:
+  - 00-default-deny.yaml
+  - allow-dns-egress.yaml
+  - allow-namespace-egress.yaml
+  - allow-external-egress.yaml
+  - allow-web-ingress.yaml
+  - allow-gateway-ingress.yaml
+  - allow-config-server-ingress.yaml
+  - allow-auth-service-ingress.yaml
+  - allow-payment-service-ingress.yaml
+  - allow-catalog-service-ingress.yaml
+  - allow-booking-service-ingress.yaml
+  - allow-notification-service-ingress.yaml
+  - allow-mysql-ingress.yaml
+  - allow-redis-ingress.yaml
+  - allow-redis-edge-ingress.yaml
+  - allow-kafka-ingress.yaml
+  - allow-rabbitmq-ingress.yaml
+  - allow-elasticsearch-ingress.yaml
+  - allow-s3mock-ingress.yaml
+  - allow-mailpit-ingress.yaml

@@ -1,0 +1,15 @@
+# web (nginx, the edge proxy) accepts connections from anywhere on 8080: browsers through the NodePort (kind maps
+# 127.0.0.1:8090 to it), the smoke Job, the kubelet's probes. This is Compose's public network, the only one with a
+# published port. No `from` means every source, including addresses outside the cluster.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: allow-web-ingress
+  labels: { app.kubernetes.io/part-of: surge }
+spec:
+  podSelector:
+    matchLabels: { app.kubernetes.io/name: web }
+  policyTypes: [Ingress]
+  ingress:
+    - ports:
+        - { protocol: TCP, port: 8080 }

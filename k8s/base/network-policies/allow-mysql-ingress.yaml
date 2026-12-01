@@ -1,0 +1,18 @@
+# mysql: the four services that join Compose's data-mysql network. Each has its own database and user (separate
+# credentials); the network only decides who may connect.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: allow-mysql-ingress
+  labels: { app.kubernetes.io/part-of: surge }
+spec:
+  podSelector:
+    matchLabels: { app.kubernetes.io/name: mysql }
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        - podSelector:
+            matchExpressions:
+              - { key: app.kubernetes.io/name, operator: In, values: [auth-service,catalog-service,booking-service,notification-service] }
+      ports:
+        - { protocol: TCP, port: 3306 }

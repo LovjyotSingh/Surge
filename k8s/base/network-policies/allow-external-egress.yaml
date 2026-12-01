@@ -1,0 +1,22 @@
+# Compose's `egress` network: only auth-service and notification-service may leave the cluster (SMTP and S3). The
+# gateway, which holds the signing key, and every other workload cannot.
+#
+# "Outside" means any address except the cluster's own: the pod range 10.244.0.0/16 and the service range 10.96.0.0/16.
+# Both are kind's defaults (k8s/kind/cluster.yaml and cluster-ci.yaml set no podSubnet or serviceSubnet; read back with
+# `kubectl -n kube-system get cm kubeadm-config`). Without the exception this rule would let these two pods reach every
+# other pod and Service by IP, around the ingress policies. If a cluster file ever sets other ranges, change them here.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: allow-external-egress
+  labels: { app.kubernetes.io/part-of: surge }
+spec:
+  podSelector:
+    matchExpressions:
+      - { key: app.kubernetes.io/name, operator: In, values: [auth-service, notification-service] }
+  policyTypes: [Egress]
+  egress:
+    - to:
+        - ipBlock:
+            cidr: 0.0.0.0/0
+            except: [10.244.0.0/16, 10.96.0.0/16]

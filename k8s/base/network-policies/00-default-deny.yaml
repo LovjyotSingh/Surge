@@ -1,0 +1,13 @@
+# Every pod in the namespace starts with no way in and no way out. The other policies in this directory open exactly
+# the connections that compose.yaml's networks allow (their `networks:` blocks and the header of that file). Policies
+# only add: a pod is allowed whatever any policy that selects it allows. The kubelet's probes need no rule: on kind the
+# CNI (kindnet) only filters traffic that comes from or goes to a pod, and a probe comes from the node (checked: every
+# pod restarted under these policies became Ready).
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: default-deny
+  labels: { app.kubernetes.io/part-of: surge }
+spec:
+  podSelector: {}
+  policyTypes: [Ingress, Egress]

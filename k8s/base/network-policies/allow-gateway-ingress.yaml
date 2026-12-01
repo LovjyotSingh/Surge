@@ -1,0 +1,19 @@
+# gateway accepts connections from web only (Compose's edge network). This is also what makes the gateway's
+# SURGE_TRUSTED_PROXIES setting safe: it trusts the whole pod range (nginx's pod address is not fixed, unlike Compose's
+# 10.30.250.10), and that is fine only because nothing but nginx can reach the gateway to forge X-Forwarded-For. Do not
+# add a source here without narrowing that setting first.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: allow-gateway-ingress
+  labels: { app.kubernetes.io/part-of: surge }
+spec:
+  podSelector:
+    matchLabels: { app.kubernetes.io/name: gateway }
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        - podSelector:
+            matchLabels: { app.kubernetes.io/name: web }
+      ports:
+        - { protocol: TCP, port: 8085 }

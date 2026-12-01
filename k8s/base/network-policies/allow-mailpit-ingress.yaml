@@ -1,0 +1,24 @@
+# mailpit (the dev-only mail catcher, added by the kind overlay): auth-service and notification-service send mail to
+# the SMTP port; the smoke Job reads the verification code and the ticket mail from the web port (ruling P5-R4). The
+# policy is in base so that every overlay is covered; where no such pod exists it selects nothing.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: allow-mailpit-ingress
+  labels: { app.kubernetes.io/part-of: surge }
+spec:
+  podSelector:
+    matchLabels: { app.kubernetes.io/name: mailpit }
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        - podSelector:
+            matchExpressions:
+              - { key: app.kubernetes.io/name, operator: In, values: [auth-service,notification-service] }
+      ports:
+        - { protocol: TCP, port: 1025 }
+    - from:
+        - podSelector:
+            matchLabels: { app.kubernetes.io/name: smoke }
+      ports:
+        - { protocol: TCP, port: 8025 }

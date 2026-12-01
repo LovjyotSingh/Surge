@@ -9,6 +9,7 @@ namespace: surge
 
 resources:
   - namespace.yaml
+  - network-policies
   - stores/mysql.yaml
   - stores/redis.yaml
   - stores/redis-edge.yaml

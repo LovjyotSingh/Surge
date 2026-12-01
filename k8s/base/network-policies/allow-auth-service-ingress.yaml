@@ -1,0 +1,19 @@
+# auth-service: the gateway (its routes, and the JWKS it fetches to check tokens) and notification-service (the
+# UserDirectory looks up a user's email). Found in the HTTP clients: notification's ClientsConfig, gateway's RouteConfig
+# and its AUTH_JWKS_URI.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: allow-auth-service-ingress
+  labels: { app.kubernetes.io/part-of: surge }
+spec:
+  podSelector:
+    matchLabels: { app.kubernetes.io/name: auth-service }
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        - podSelector:
+            matchExpressions:
+              - { key: app.kubernetes.io/name, operator: In, values: [gateway,notification-service] }
+      ports:
+        - { protocol: TCP, port: 8082 }
