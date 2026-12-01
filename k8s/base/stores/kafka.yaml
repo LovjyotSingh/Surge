@@ -1,0 +1,140 @@
+# Kafka (single-node KRaft broker and controller with SASL and ACLs) and its one-shot kafka-init Job, translated from
+# the `kafka` and `kafka-init` services of compose.yaml. docker/kafka/start.sh and init.sh come from the ConfigMap
+# kafka-scripts (the same files Compose bind-mounts at /surge). The broker advertises kafka:9092, which is this
+# Service. The admin password reaches the broker only as the file /run/secrets/env/KAFKA_ADMIN_PASSWORD (Secret
+# kafka-env); kafka-init-env holds the four passwords init.sh needs.
+apiVersion: v1
+kind: Service
+metadata:
+  name: kafka
+  labels:
+    app.kubernetes.io/name: kafka
+    app.kubernetes.io/part-of: surge
+spec:
+  selector:
+    app.kubernetes.io/name: kafka
+  ports:
+    - { name: sasl, port: 9092, targetPort: sasl }
+---
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: kafka
+  labels: { app.kubernetes.io/name: kafka, app.kubernetes.io/part-of: surge }
+spec:
+  serviceName: kafka
+  replicas: 1
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: kafka
+  template:
+    metadata:
+      labels: { app.kubernetes.io/name: kafka, app.kubernetes.io/part-of: surge }
+    spec:
+      automountServiceAccountToken: false
+      # Kubernetes would put KAFKA_PORT=tcp://... and friends into the environment, from the Service name.
+      enableServiceLinks: false
+      securityContext:
+        runAsNonRoot: true
+        # The image's user "appuser" is 1000:1000. The number is explicit because Kubernetes cannot verify that a
+        # user name is not root.
+        runAsUser: 1000
+        runAsGroup: 1000
+        fsGroup: 1000
+        seccompProfile: { type: RuntimeDefault }
+      containers:
+        - name: kafka
+          image: apache/kafka:4.1.2@sha256:5cc2a2fd93fa2687b44015eee04fb2c3edd9e526bd64bf8bec5ff1e268772e0e
+          command: ["/bin/bash", "/surge/start.sh"]
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: { drop: [ALL] }
+          env:
+            - { name: KAFKA_CLUSTER_ID, value: NoOXAfmjJb01oJoreTRC5g }
+            - { name: KAFKA_HEAP_OPTS, value: "-XX:MaxRAMPercentage=60 -XX:+ExitOnOutOfMemoryError" }
+          ports:
+            - { name: sasl, containerPort: 9092 }
+          # The listener is up; kafka-init then proves it with authenticated admin calls before any service starts.
+          readinessProbe:
+            exec:
+              command: ["bash", "-c", "exec 3<>/dev/tcp/127.0.0.1/9092"]
+            initialDelaySeconds: 20
+            periodSeconds: 5
+            timeoutSeconds: 3
+            failureThreshold: 30
+          resources:
+            requests: { cpu: 125m, memory: 384Mi }
+            limits: { cpu: "2", memory: 768Mi }
+          volumeMounts:
+            - { name: data, mountPath: /var/lib/kafka/data }
+            - { name: scripts, mountPath: /surge, readOnly: true }
+            - { name: secrets-env, mountPath: /run/secrets/env, readOnly: true }
+            - { name: tmp, mountPath: /tmp }
+      volumes:
+        - name: scripts
+          configMap:
+            name: kafka-scripts
+        - name: secrets-env
+          secret:
+            secretName: kafka-env
+        - name: tmp
+          emptyDir: { sizeLimit: 64Mi }
+  volumeClaimTemplates:
+    - metadata:
+        name: data
+        labels: { app.kubernetes.io/name: kafka, app.kubernetes.io/part-of: surge }
+      spec:
+        accessModes: [ReadWriteOnce]
+        resources:
+          requests: { storage: 5Gi }
+---
+# Runs on every deploy (scripts/k8s/deploy.sh deletes the finished Job first, because a Job's pod template cannot be
+# changed in place). Idempotent, like the Compose service. Compose starts it once the broker is healthy. Here it
+# starts at once: init.sh waits up to two minutes for the broker, and the pod is restarted (OnFailure) for as long
+# as the broker needs.
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: kafka-init
+  labels:
+    app.kubernetes.io/name: kafka-init
+    app.kubernetes.io/part-of: surge
+spec:
+  backoffLimit: 12
+  template:
+    metadata:
+      labels: { app.kubernetes.io/name: kafka-init, app.kubernetes.io/part-of: surge }
+    spec:
+      restartPolicy: OnFailure
+      automountServiceAccountToken: false
+      enableServiceLinks: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 1000
+        runAsGroup: 1000
+        seccompProfile: { type: RuntimeDefault }
+      containers:
+        - name: kafka-init
+          image: apache/kafka:4.1.2@sha256:5cc2a2fd93fa2687b44015eee04fb2c3edd9e526bd64bf8bec5ff1e268772e0e
+          command: ["/bin/bash", "/surge/init.sh"]
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: { drop: [ALL] }
+          resources:
+            requests: { cpu: 100m, memory: 256Mi }
+            limits: { cpu: "1", memory: 512Mi }
+          volumeMounts:
+            - { name: scripts, mountPath: /surge, readOnly: true }
+            - { name: secrets-env, mountPath: /run/secrets/env, readOnly: true }
+            - { name: tmp, mountPath: /tmp }
+      volumes:
+        - name: scripts
+          configMap:
+            name: kafka-scripts
+        - name: secrets-env
+          secret:
+            secretName: kafka-init-env
+        - name: tmp
+          emptyDir: { sizeLimit: 32Mi }

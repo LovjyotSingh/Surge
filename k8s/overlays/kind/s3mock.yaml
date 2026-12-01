@@ -1,0 +1,63 @@
+# S3Mock (fake S3 for the ticket PDFs), translated from compose.dev.yaml: one bucket, surge-tickets, kept in /tmp.
+apiVersion: v1
+kind: Service
+metadata:
+  name: s3mock
+  labels:
+    app.kubernetes.io/name: s3mock
+    app.kubernetes.io/part-of: surge
+spec:
+  selector:
+    app.kubernetes.io/name: s3mock
+  ports:
+    - { name: http, port: 9090, targetPort: http }
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: s3mock
+  labels: { app.kubernetes.io/name: s3mock, app.kubernetes.io/part-of: surge }
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: s3mock
+  template:
+    metadata:
+      labels: { app.kubernetes.io/name: s3mock, app.kubernetes.io/part-of: surge }
+    spec:
+      automountServiceAccountToken: false
+      enableServiceLinks: false
+      securityContext:
+        runAsNonRoot: true
+        # The image's user (cnb) is 1000:1000; explicit so Kubernetes can verify it.
+        runAsUser: 1000
+        runAsGroup: 1000
+        seccompProfile: { type: RuntimeDefault }
+      containers:
+        - name: s3mock
+          image: adobe/s3mock:5.2.3@sha256:ab01a6946750f451ca215a47e91030695b260e4003b8a5a6201d25029b8fca92
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: { drop: [ALL] }
+          env:
+            - { name: COM_ADOBE_TESTING_S3MOCK_STORE_ROOT, value: /tmp/s3mock }
+            - { name: COM_ADOBE_TESTING_S3MOCK_STORE_INITIAL_BUCKETS, value: surge-tickets }
+          ports:
+            - { name: http, containerPort: 9090 }
+          readinessProbe:
+            exec:
+              command: ["wget", "-q", "-O", "/dev/null", "http://127.0.0.1:9090/"]
+            initialDelaySeconds: 15
+            periodSeconds: 5
+            timeoutSeconds: 3
+            failureThreshold: 30
+          resources:
+            requests: { cpu: 100m, memory: 320Mi }
+            limits: { cpu: "1", memory: 640Mi }
+          volumeMounts:
+            - { name: tmp, mountPath: /tmp }
+      volumes:
+        - name: tmp
+          emptyDir: { sizeLimit: 256Mi }

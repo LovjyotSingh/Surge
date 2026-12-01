@@ -1,0 +1,83 @@
+# RabbitMQ, translated from the `rabbitmq` service of compose.yaml. Users, the surge vhost, permissions and the
+# ticket topology are imported at boot from the definitions file (Secret rabbitmq-files, key
+# rabbitmq-definitions.json, rendered by docker/gen-secrets.sh), so the default guest user is never created. The
+# image's own configuration is extended by docker/rabbitmq/rabbitmq.conf (ConfigMap rabbitmq-conf) as
+# conf.d/20-surge.conf.
+# Compose sets hostname: rabbitmq. A StatefulSet pod's hostname is its name (rabbitmq-0), which is stable too, so the
+# node name (and with it the data directory) survives a restart.
+apiVersion: v1
+kind: Service
+metadata:
+  name: rabbitmq
+  labels:
+    app.kubernetes.io/name: rabbitmq
+    app.kubernetes.io/part-of: surge
+spec:
+  selector:
+    app.kubernetes.io/name: rabbitmq
+  ports:
+    - { name: amqp, port: 5672, targetPort: amqp }
+    - { name: management, port: 15672, targetPort: management }
+---
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: rabbitmq
+  labels: { app.kubernetes.io/name: rabbitmq, app.kubernetes.io/part-of: surge }
+spec:
+  serviceName: rabbitmq
+  replicas: 1
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: rabbitmq
+  template:
+    metadata:
+      labels: { app.kubernetes.io/name: rabbitmq, app.kubernetes.io/part-of: surge }
+    spec:
+      automountServiceAccountToken: false
+      enableServiceLinks: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 999
+        runAsGroup: 999
+        fsGroup: 999
+        seccompProfile: { type: RuntimeDefault }
+      containers:
+        - name: rabbitmq
+          image: rabbitmq:4.3.7-management@sha256:8e913a7748f808be4ce117c3df11817935775bcd83934d4de92441a7e93e9899
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: { drop: [ALL] }
+          ports:
+            - { name: amqp, containerPort: 5672 }
+            - { name: management, containerPort: 15672 }
+          readinessProbe:
+            exec:
+              command: ["rabbitmq-diagnostics", "-q", "check_port_connectivity"]
+            initialDelaySeconds: 20
+            periodSeconds: 10
+            timeoutSeconds: 10
+            failureThreshold: 20
+          resources:
+            requests: { cpu: 125m, memory: 256Mi }
+            limits: { cpu: "1", memory: 512Mi }
+          volumeMounts:
+            - { name: data, mountPath: /var/lib/rabbitmq }
+            - { name: conf, mountPath: /etc/rabbitmq/conf.d/20-surge.conf, subPath: rabbitmq.conf, readOnly: true }
+            - { name: definitions, mountPath: /run/secrets/rabbitmq-definitions.json, subPath: rabbitmq-definitions.json, readOnly: true }
+      volumes:
+        - name: conf
+          configMap:
+            name: rabbitmq-conf
+        - name: definitions
+          secret:
+            secretName: rabbitmq-files
+  volumeClaimTemplates:
+    - metadata:
+        name: data
+        labels: { app.kubernetes.io/name: rabbitmq, app.kubernetes.io/part-of: surge }
+      spec:
+        accessModes: [ReadWriteOnce]
+        resources:
+          requests: { storage: 1Gi }

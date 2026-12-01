@@ -1,0 +1,96 @@
+# MySQL, translated from the `mysql` service of compose.yaml. One user per service database is created by
+# docker/mysql-init/02-users.sh on the first start (empty data directory). The data lives on a PVC, like Compose's
+# mysql-data volume; the passwords come from the Secret mysql-env (scripts/k8s/up.sh), mounted at /run/secrets/env
+# exactly as Compose does.
+apiVersion: v1
+kind: Service
+metadata:
+  name: mysql
+  labels:
+    app.kubernetes.io/name: mysql
+    app.kubernetes.io/part-of: surge
+spec:
+  selector:
+    app.kubernetes.io/name: mysql
+  ports:
+    - { name: mysql, port: 3306, targetPort: mysql }
+---
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: mysql
+  labels: { app.kubernetes.io/name: mysql, app.kubernetes.io/part-of: surge }
+spec:
+  serviceName: mysql
+  replicas: 1
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: mysql
+  template:
+    metadata:
+      labels: { app.kubernetes.io/name: mysql, app.kubernetes.io/part-of: surge }
+    spec:
+      automountServiceAccountToken: false
+      # Kubernetes would put MYSQL_PORT=tcp://... (and so on) into the environment of every pod, from the Service names.
+      enableServiceLinks: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 999
+        runAsGroup: 999
+        # Makes the PVC writable for group 999 (Compose's named volume is owned by the image's mysql user).
+        fsGroup: 999
+        seccompProfile: { type: RuntimeDefault }
+      containers:
+        - name: mysql
+          image: mysql:8.4.13@sha256:a81d043930e51745522bd5c430961cf8286f0a23f0a9a2a6e0108f7ea71b0902
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: { drop: [ALL] }
+          env:
+            # The image's entrypoint reads the root password from this file; 02-users.sh reads the four service
+            # passwords from /run/secrets/env.
+            - { name: MYSQL_ROOT_PASSWORD_FILE, value: /run/secrets/env/MYSQL_ROOT_PASSWORD }
+            # root may log in only from inside this container.
+            - { name: MYSQL_ROOT_HOST, value: localhost }
+          ports:
+            - { name: mysql, containerPort: 3306 }
+          # Over TCP, so it fails while the entrypoint's temporary init server (no networking) runs.
+          readinessProbe:
+            exec:
+              command: ["sh", "-c", "mysqladmin ping -h 127.0.0.1 --silent"]
+            initialDelaySeconds: 30
+            periodSeconds: 5
+            timeoutSeconds: 5
+            failureThreshold: 30
+          resources:
+            requests: { cpu: 250m, memory: 384Mi }
+            limits: { cpu: "1", memory: 768Mi }
+          volumeMounts:
+            - { name: data, mountPath: /var/lib/mysql }
+            - { name: init, mountPath: /docker-entrypoint-initdb.d, readOnly: true }
+            - { name: secrets-env, mountPath: /run/secrets/env, readOnly: true }
+            - { name: tmp, mountPath: /tmp }
+            - { name: run, mountPath: /var/run/mysqld }
+      volumes:
+        - name: init
+          configMap:
+            name: mysql-init
+            # 02-users.sh is run as a program by the entrypoint when it is executable (Compose bind-mounts it with
+            # the mode git keeps, 755).
+            defaultMode: 0555
+        - name: secrets-env
+          secret:
+            secretName: mysql-env
+        - name: tmp
+          emptyDir: { sizeLimit: 64Mi }
+        - name: run
+          emptyDir: { sizeLimit: 1Mi }
+  volumeClaimTemplates:
+    - metadata:
+        name: data
+        labels: { app.kubernetes.io/name: mysql, app.kubernetes.io/part-of: surge }
+      spec:
+        accessModes: [ReadWriteOnce]
+        resources:
+          requests: { storage: 5Gi }

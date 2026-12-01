@@ -1,0 +1,33 @@
+# Namespace and data stores. Render with:
+#   kubectl kustomize --load-restrictor=LoadRestrictionsNone k8s/overlays/kind | kubectl apply -f -
+# The restrictor is off because the ConfigMaps below point at the scripts and settings under docker/, which Compose
+# also mounts (no copies to drift). Secrets are not here: scripts/k8s/up.sh creates them from docker/secrets/, so no
+# credential ever passes through a rendered manifest.
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+namespace: surge
+
+resources:
+  - namespace.yaml
+  - stores/mysql.yaml
+  - stores/redis.yaml
+  - stores/redis-edge.yaml
+  - stores/kafka.yaml
+  - stores/rabbitmq.yaml
+  - stores/elasticsearch.yaml
+
+configMapGenerator:
+  - name: mysql-init
+    files:
+      - ../../docker/mysql-init/01-databases.sql
+      - ../../docker/mysql-init/02-users.sh
+  - name: kafka-scripts
+    files:
+      - ../../docker/kafka/start.sh
+      - ../../docker/kafka/init.sh
+  - name: rabbitmq-conf
+    files:
+      - ../../docker/rabbitmq/rabbitmq.conf
+  - name: elasticsearch-init
+    files:
+      - ../../docker/elasticsearch/init.sh

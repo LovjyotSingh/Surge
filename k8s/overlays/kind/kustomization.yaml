@@ -1,0 +1,11 @@
+# The overlay scripts/k8s/deploy.sh applies on kind: the base plus the two dev-only stand-ins that compose.dev.yaml
+# adds (Mailpit, S3Mock). Never apply this to anything but a local cluster: Mailpit shows every email and S3Mock
+# accepts any credentials (SEC-16).
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+namespace: surge
+
+resources:
+  - ../../base
+  - mailpit.yaml
+  - s3mock.yaml

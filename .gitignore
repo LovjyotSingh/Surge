@@ -26,3 +26,6 @@ docker/tls/
 
 # private planning notes, kept locally
 docs/superpowers/
+
+# scripts/k8s/deploy.sh: its temporary overlay (removed when the script ends)
+k8s/overlays/.deploy.*/

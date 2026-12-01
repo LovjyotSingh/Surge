@@ -1,0 +1,9 @@
+# The `surge-ci` cluster that Jenkins creates and removes for every build (Task 6). Same node image as `surge`, but
+# no port mapping: Jenkins reaches it over the Docker `kind` network, so it cannot clash with a `surge` cluster's
+# host port. Never run it next to `surge` (one kind cluster at a time on this machine).
+kind: Cluster
+apiVersion: kind.x-k8s.io/v1alpha4
+name: surge-ci
+nodes:
+  - role: control-plane
+    image: kindest/node:v1.37.0@sha256:a1ed56cfb0e7b93589bdf97c8cd566405a265939e3620fc4f5de89adff580ae5

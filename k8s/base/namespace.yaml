@@ -1,0 +1,14 @@
+# Pod Security "restricted" is enforced (the pod is refused), warned about (kubectl prints it) and audited. Pinned to
+# the cluster's own version so a newer kubectl or cluster cannot tighten the rules under a running deployment.
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: surge
+  labels:
+    app.kubernetes.io/part-of: surge
+    pod-security.kubernetes.io/enforce: restricted
+    pod-security.kubernetes.io/enforce-version: v1.37
+    pod-security.kubernetes.io/warn: restricted
+    pod-security.kubernetes.io/warn-version: v1.37
+    pod-security.kubernetes.io/audit: restricted
+    pod-security.kubernetes.io/audit-version: v1.37
