@@ -151,6 +151,8 @@ export const api = {
       headers: { 'Idempotency-Key': idempotencyKey },
       auth: true,
     }),
+  /** One of the signed-in user's orders (404 for anyone else's), for the ticket page. */
+  order: (orderId: number) => call<OrderResponse>(`${BOOKINGS}/orders/${orderId}`, { auth: true }),
 
   ticketUrl,
   /** The ticket PDF, or null while it does not exist yet (404). A plain link cannot carry the bearer, so this is a fetch. */

@@ -113,58 +113,72 @@ export default function AuthForm({ mode }: { mode: AuthMode }) {
   }
 
   return (
-    <main>
-      <h2>{mode === 'login' ? 'Log in' : 'Sign up'}</h2>
-      <form onSubmit={submit} noValidate className="auth-form">
-        {error && (
-          <p id="auth-error" role="alert" className="notice error">
-            {error}
-          </p>
-        )}
-        {mode === 'signup' && (
+    <main className="page auth">
+      <div className="auth-card glow">
+        <div className="intro">
+          <p className="eyebrow">{mode === 'login' ? 'Welcome back' : 'New to Surge'}</p>
+          <h2>{mode === 'login' ? 'Log in' : 'Sign up'}</h2>
+          {mode === 'login' ? (
+            <p className="lead">
+              Hold seats the <span className="serif">moment</span> a sale opens, and find your tickets here.
+            </p>
+          ) : (
+            <p className="lead">
+              Hold up to 8 seats in a sale. Your tickets arrive by <span className="serif">email</span>.
+            </p>
+          )}
+        </div>
+        <form onSubmit={submit} noValidate className="auth-form">
+          {error && (
+            <p id="auth-error" role="alert" className="notice error">
+              {error}
+            </p>
+          )}
+          {mode === 'signup' && (
+            <label className="field">
+              Name
+              <input
+                value={name}
+                maxLength={NAME_MAX}
+                autoComplete="name"
+                aria-invalid={invalid.has('name')}
+              aria-describedby={error ? 'auth-error' : undefined}
+                onChange={(e) => setName(e.target.value)}
+              />
+            </label>
+          )}
           <label className="field">
-            Name
+            Email
             <input
-              value={name}
-              maxLength={NAME_MAX}
-              autoComplete="name"
-              aria-invalid={invalid.has('name')}
-            aria-describedby={error ? 'auth-error' : undefined}
-              onChange={(e) => setName(e.target.value)}
+              type="email"
+              value={email}
+              maxLength={254}
+              autoComplete="email"
+              aria-invalid={invalid.has('email')}
+              aria-describedby={error ? 'auth-error' : undefined}
+              onChange={(e) => setEmail(e.target.value)}
             />
           </label>
-        )}
-        <label className="field">
-          Email
-          <input
-            type="email"
-            value={email}
-            maxLength={254}
-            autoComplete="email"
-            aria-invalid={invalid.has('email')}
-            aria-describedby={error ? 'auth-error' : undefined}
-            onChange={(e) => setEmail(e.target.value)}
-          />
-        </label>
-        <label className="field">
-          Password
-          <input
-            type="password"
-            value={password}
-            autoComplete={mode === 'login' ? 'current-password' : 'new-password'}
-            aria-invalid={invalid.has('password')}
-            aria-describedby={error ? 'auth-error' : undefined}
-            onChange={(e) => setPassword(e.target.value)}
-          />
-        </label>
-        <button type="submit" className="primary" disabled={busy}>
-          {mode === 'login' ? 'Log in' : 'Create account'}
-        </button>
-      </form>
-      <p className="muted">
-        {mode === 'login' ? 'New here? ' : 'Already have an account? '}
-        <Link to={otherHref}>{mode === 'login' ? 'Sign up' : 'Log in'}</Link>
-      </p>
+          <label className="field">
+            Password
+            <input
+              type="password"
+              value={password}
+              autoComplete={mode === 'login' ? 'current-password' : 'new-password'}
+              aria-invalid={invalid.has('password')}
+              aria-describedby={error ? 'auth-error' : undefined}
+              onChange={(e) => setPassword(e.target.value)}
+            />
+          </label>
+          <button type="submit" className="primary" disabled={busy}>
+            {mode === 'login' ? 'Log in' : 'Create account'}
+          </button>
+        </form>
+        <p className="muted switch">
+          {mode === 'login' ? 'New here? ' : 'Already have an account? '}
+          <Link to={otherHref}>{mode === 'login' ? 'Sign up' : 'Log in'}</Link>
+        </p>
+      </div>
     </main>
   )
 }

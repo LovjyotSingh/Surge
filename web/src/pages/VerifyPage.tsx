@@ -89,12 +89,19 @@ export default function VerifyPage() {
 
   if (user.emailVerified) {
     return (
-      <main>
-        <h2>Email verified</h2>
-        <p role="status" className="notice success">
-          Your email is verified. You can book seats.
-        </p>
-        <Link to={next}>Continue</Link>
+      <main className="page auth">
+        <div className="auth-card glow">
+          <div className="intro">
+            <p className="eyebrow">All set</p>
+            <h2>Email verified</h2>
+          </div>
+          <p role="status" className="notice success">
+            Your email is verified. You can book seats.
+          </p>
+          <Link to={next} className="btn-solid continue">
+            Continue
+          </Link>
+        </div>
       </main>
     )
   }
@@ -138,45 +145,53 @@ export default function VerifyPage() {
   }
 
   return (
-    <main>
-      <h2>Verify your email</h2>
-      <p>
-        We sent a 6-digit code to <strong>{user.email}</strong>. It expires in 15 minutes. You need to verify your
-        email before you can hold seats.
-      </p>
-      <SpamHint />
-      <form onSubmit={submit} noValidate className="auth-form">
-        {notice && (
-          <p
-            id="verify-notice"
-            role={notice.kind === 'error' ? 'alert' : 'status'}
-            className={`notice ${notice.kind}`}
-          >
-            {notice.text}
+    <main className="page auth">
+      <div className="auth-card glow">
+        <div className="intro">
+          <p className="eyebrow">One last step</p>
+          <h2>Verify your email</h2>
+          <p className="lead">
+            We sent a 6-digit code to <strong>{user.email}</strong>. It expires in 15 minutes. You need to verify your
+            email before you can hold seats.
           </p>
-        )}
-        <label className="field">
-          6-digit code
-          <input
-            value={code}
-            inputMode="numeric"
-            autoComplete="one-time-code"
-            maxLength={6}
-            aria-invalid={notice?.kind === 'error'}
-            aria-describedby={notice ? 'verify-notice' : undefined}
-            onChange={(e) => setCode(e.target.value.replace(/\D/g, '').slice(0, 6))}
-          />
-        </label>
-        <button type="submit" className="primary" disabled={busy}>
-          Verify
-        </button>
-        <button type="button" disabled={busy || coolingDown} onClick={() => void resend()}>
-          {coolingDown ? `Resend in ${formatWait(secondsLeft)}` : 'Send a new code'}
-        </button>
-      </form>
-      <p className="muted">
-        <Link to={next}>Not now</Link>
-      </p>
+        </div>
+        <SpamHint />
+        <form onSubmit={submit} noValidate className="auth-form">
+          {notice && (
+            <p
+              id="verify-notice"
+              role={notice.kind === 'error' ? 'alert' : 'status'}
+              className={`notice ${notice.kind}`}
+            >
+              {notice.text}
+            </p>
+          )}
+          <label className="field">
+            6-digit code
+            <input
+              className="code-input"
+              value={code}
+              inputMode="numeric"
+              autoComplete="one-time-code"
+              maxLength={6}
+              aria-invalid={notice?.kind === 'error'}
+              aria-describedby={notice ? 'verify-notice' : undefined}
+              onChange={(e) => setCode(e.target.value.replace(/\D/g, '').slice(0, 6))}
+            />
+          </label>
+          <div className="verify-actions">
+            <button type="submit" className="primary" disabled={busy}>
+              Verify
+            </button>
+            <button type="button" disabled={busy || coolingDown} onClick={() => void resend()}>
+              {coolingDown ? `Resend in ${formatWait(secondsLeft)}` : 'Send a new code'}
+            </button>
+          </div>
+        </form>
+        <p className="muted switch">
+          <Link to={next}>Not now</Link>
+        </p>
+      </div>
     </main>
   )
 }

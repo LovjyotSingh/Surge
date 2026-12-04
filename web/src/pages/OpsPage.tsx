@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import { ApiError, api } from '../api/client'
 import type { CatalogEvent, Chaos, DlqMessage, IntegrityReport, LoadTestReport } from '../api/types'
+import { cssVars } from '../cssVars'
 import { GENERIC_ERROR } from '../format'
 import { passed } from './loadtestVerdict'
 
@@ -219,229 +220,304 @@ export default function OpsPage() {
     }
   }
 
+  const oversoldOk = shownIntegrity !== null && shownIntegrity.oversold === 0
+  const integrityOk = oversoldOk && shownIntegrity !== null && shownIntegrity.consistent
+  const soldPct =
+    shownIntegrity && shownIntegrity.totalSeats > 0 ? (shownIntegrity.soldSeats / shownIntegrity.totalSeats) * 100 : 0
+
   return (
-    <main>
-      <h2>Ops</h2>
+    <main className="page">
+      <div className="ops-head">
+        <header className="page-head">
+          <p className="eyebrow">Admin console</p>
+          <h2>Ops</h2>
+          <p className="lead">
+            Whether a sale sold every seat <span className="serif">exactly</span> once, the latest load test, and the
+            controls for resets, payment chaos and dead letters.
+          </p>
+        </header>
+        <label className="field">
+          Event
+          <select
+            value={eventId ?? ''}
+            onChange={(e) => {
+              setError(null)
+              setEventId(Number(e.target.value))
+            }}
+          >
+            {events.map((ev) => (
+              <option key={ev.id} value={ev.id}>
+                {ev.title}
+              </option>
+            ))}
+          </select>
+        </label>
+      </div>
+
       {error && (
-        <p role="alert" className="notice error">
+        <p role="alert" className="notice error ops-error">
           {error}
         </p>
       )}
 
-      <label className="field">
-        Event
-        <select value={eventId ?? ''} onChange={(e) => {
-            setError(null)
-            setEventId(Number(e.target.value))
-          }}>
-          {events.map((ev) => (
-            <option key={ev.id} value={ev.id}>
-              {ev.title}
-            </option>
-          ))}
-        </select>
-      </label>
-
-      <section className="card" aria-label="Integrity">
-        <h3>Integrity</h3>
-        {shownIntegrity ? (
-          <>
-            <p>
-              Sold {shownIntegrity.soldSeats} / {shownIntegrity.totalSeats}
-            </p>
-            <p>
-              Oversold: {shownIntegrity.oversold} {shownIntegrity.oversold === 0 ? '✅' : '❌'}
-            </p>
-            <p>
-              Sold seats match order lines:{' '}
-              {shownIntegrity.consistent
-                ? `yes (${shownIntegrity.distinctSeatsSold}) ✅`
-                : shownIntegrity.seatMismatches !== undefined
-                  ? `no (${shownIntegrity.seatMismatches} ${shownIntegrity.seatMismatches === 1 ? 'mismatch' : 'mismatches'}) ❌`
-                  : `no (${shownIntegrity.soldSeats} sold, ${shownIntegrity.distinctSeatsSold} in orders) ❌`}
-            </p>
-          </>
-        ) : (
-          <p className="muted">{error || eventId === null ? 'No data.' : 'Loading…'}</p>
-        )}
-      </section>
-
-      <section className="card" aria-label="Latest load test">
-        <h3>Latest load test</h3>
-        {report === undefined ? (
-          <p className="muted">Loading…</p>
-        ) : report === null ? (
-          <p className="muted">
-            No load test run yet — run{' '}
-            <code>{LOADTEST_COMMAND}</code>
-          </p>
-        ) : (
-          <div className="table-scroll">
-            <table>
-              <thead>
-                <tr>
-                  <th scope="col">Result</th>
-                  <th scope="col">Users</th>
-                  <th scope="col">Sold</th>
-                  <th scope="col">Buyers with 201</th>
-                  <th scope="col">Oversold</th>
-                  <th scope="col">Hold p50/p95/p99 (ms)</th>
-                  <th scope="col">Checkout p50/p95/p99 (ms)</th>
-                  <th scope="col">Duration</th>
-                </tr>
-              </thead>
-              <tbody>
-                <tr>
-                  <td>{passed(report) ? 'PASS ✅' : 'FAIL ❌'}</td>
-                  <td>{report.users}</td>
-                  <td>{report.sold}</td>
-                  <td>{report.buyersSucceeded}</td>
-                  <td>{report.oversold}</td>
-                  <td>
-                    {report.hold.p50} / {report.hold.p95} / {report.hold.p99}
-                  </td>
-                  <td>
-                    {report.checkout.p50} / {report.checkout.p95} / {report.checkout.p99}
-                  </td>
-                  <td>{(report.durationMs / 1000).toFixed(1)}s</td>
-                </tr>
-              </tbody>
-            </table>
+      <div className="ops-grid">
+        <section className="panel wide" aria-label="Integrity">
+          <div className="panel-head">
+            <h3>Integrity</h3>
+            {shownIntegrity && (
+              <span className={integrityOk ? 'pill pass' : 'pill fail'}>
+                {integrityOk ? 'Every sold seat has one order line' : 'Needs a look'}
+              </span>
+            )}
           </div>
-        )}
-      </section>
+          {shownIntegrity ? (
+            <dl className="stat-grid">
+              <div className="stat">
+                <dt>Sold</dt>
+                <dd>
+                  <b>{shownIntegrity.soldSeats}</b> of {shownIntegrity.totalSeats}
+                  <span className="meter" aria-hidden="true">
+                    <i style={cssVars({ '--p': `${soldPct}%` })} />
+                  </span>
+                </dd>
+              </div>
+              <div className="stat">
+                <dt>Oversold</dt>
+                <dd>
+                  <b>{shownIntegrity.oversold}</b>{' '}
+                  <span className={oversoldOk ? 'pill pass' : 'pill fail'}>{oversoldOk ? 'Pass' : 'Fail'}</span>
+                </dd>
+              </div>
+              <div className="stat">
+                <dt>Sold seats match order lines</dt>
+                <dd>
+                  {shownIntegrity.consistent ? (
+                    <>
+                      <b>Yes</b> <span>{shownIntegrity.distinctSeatsSold} seats</span>
+                    </>
+                  ) : (
+                    <>
+                      <b>No</b>{' '}
+                      <span>
+                        {shownIntegrity.seatMismatches !== undefined
+                          ? `${shownIntegrity.seatMismatches} ${shownIntegrity.seatMismatches === 1 ? 'mismatch' : 'mismatches'}`
+                          : `${shownIntegrity.soldSeats} sold, ${shownIntegrity.distinctSeatsSold} in orders`}
+                      </span>
+                    </>
+                  )}{' '}
+                  <span className={shownIntegrity.consistent ? 'pill pass' : 'pill fail'}>
+                    {shownIntegrity.consistent ? 'Pass' : 'Fail'}
+                  </span>
+                </dd>
+              </div>
+            </dl>
+          ) : (
+            <p className="muted">{error || eventId === null ? 'No data.' : 'Loading…'}</p>
+          )}
+        </section>
 
-      <section className="card" aria-label="Reset event">
-        <h3>Reset event</h3>
-        <label className="field">
-          opens in (seconds)
-          <input
-            type="number"
-            min={0}
-            inputMode="numeric"
-            value={opensIn}
-            onChange={(e) => setOpensIn(e.target.value)}
-            aria-invalid={resetError !== null}
-          />
-        </label>
-        {resetError && (
-          <p role="alert" className="field-error">
-            {resetError}
-          </p>
-        )}
-        <button type="button" className="primary" disabled={eventId === null || resetting} onClick={reset}>
-          Reset event
-        </button>
-        {message && (
-          <p role="status" className="notice success">
-            {message}
-          </p>
-        )}
-      </section>
-
-      <section className="card" aria-label="Payment chaos">
-        <h3>Payment chaos</h3>
-        <label className="field">
-          Failure rate (%)
-          <input
-            type="number"
-            min={0}
-            max={100}
-            step="any"
-            value={failurePct}
-            disabled={!chaosLoaded}
-            {...chaosAria}
-            onChange={(e) => {
-              touch('failureRate')
-              setFailurePct(e.target.value)
-            }}
-          />
-        </label>
-        <label className="field">
-          Latency (ms)
-          <input
-            type="number"
-            min={0}
-            max={10000}
-            inputMode="numeric"
-            value={latency}
-            disabled={!chaosLoaded}
-            {...chaosAria}
-            onChange={(e) => {
-              touch('latencyMs')
-              setLatency(e.target.value)
-            }}
-          />
-        </label>
-        <label className="field">
-          Error rate (%)
-          <input
-            type="number"
-            min={0}
-            max={100}
-            step="any"
-            value={errorPct}
-            disabled={!chaosLoaded}
-            {...chaosAria}
-            onChange={(e) => {
-              touch('errorRate')
-              setErrorPct(e.target.value)
-            }}
-          />
-        </label>
-        {chaosError && (
-          <p id="chaos-error" role="alert" className="field-error">
-            {chaosError}
-          </p>
-        )}
-        <button type="button" className="primary" disabled={!chaosLoaded || chaosSaving} onClick={saveChaos}>
-          Save chaos settings
-        </button>
-        {chaosMessage && (
-          <p role="status" className="notice success">
-            {chaosMessage}
-          </p>
-        )}
-      </section>
-
-      <section className="card" aria-label="Dead letters">
-        <h3>Dead letters</h3>
-        {dlq === null ? (
-          <p className="muted">{dlqError ? 'No data.' : 'Loading…'}</p>
-        ) : (
-          <>
-            <p>
-              Dead letters: {dlq.length}
-              {dlq.length >= DLQ_LIMIT ? '+' : ''}
+        <section className="panel wide" aria-label="Latest load test">
+          <div className="panel-head">
+            <h3>Latest load test</h3>
+          </div>
+          {report === undefined ? (
+            <p className="muted">Loading…</p>
+          ) : report === null ? (
+            <p className="panel-note">
+              No load test run yet — run <code className="cmd">{LOADTEST_COMMAND}</code>
             </p>
-            <ul className="plain">
-              {dlq.slice(0, 5).map((m) => (
-                <li key={m.messageId} className="muted">
-                  order {m.orderId ?? 'unknown'} · {m.reason ?? 'no reason recorded'}
-                </li>
-              ))}
-            </ul>
-          </>
-        )}
-        {dlqError && (
-          <p role="alert" className="field-error">
-            {dlqError}
+          ) : (
+            <div className="table-scroll">
+              <table>
+                <thead>
+                  <tr>
+                    <th scope="col">Result</th>
+                    <th scope="col">Users</th>
+                    <th scope="col">Sold</th>
+                    <th scope="col">Buyers with 201</th>
+                    <th scope="col">Oversold</th>
+                    <th scope="col">Hold p50/p95/p99 (ms)</th>
+                    <th scope="col">Checkout p50/p95/p99 (ms)</th>
+                    <th scope="col">Duration</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  <tr>
+                    <td>
+                      <span className={passed(report) ? 'pill pass' : 'pill fail'}>
+                        {passed(report) ? 'PASS' : 'FAIL'}
+                      </span>
+                    </td>
+                    <td>{report.users}</td>
+                    <td>{report.sold}</td>
+                    <td>{report.buyersSucceeded}</td>
+                    <td>{report.oversold}</td>
+                    <td>
+                      {report.hold.p50} / {report.hold.p95} / {report.hold.p99}
+                    </td>
+                    <td>
+                      {report.checkout.p50} / {report.checkout.p95} / {report.checkout.p99}
+                    </td>
+                    <td>{(report.durationMs / 1000).toFixed(1)}s</td>
+                  </tr>
+                </tbody>
+              </table>
+            </div>
+          )}
+        </section>
+
+        <section className="panel" aria-label="Reset event">
+          <div className="panel-head">
+            <h3>Reset event</h3>
+          </div>
+          <p className="panel-note">
+            Deletes this event's orders, puts every seat back on sale, and opens the sale after the delay.
           </p>
-        )}
-        <button type="button" className="primary" disabled={replaying || !dlq?.length} onClick={replay}>
-          Replay dead letters
-        </button>
-        {dlqRefreshError && (
-          <p role="alert" className="field-error">
-            {dlqRefreshError}
-          </p>
-        )}
-        {dlqMessage && (
-          <p role="status" className="notice success">
-            {dlqMessage}
-          </p>
-        )}
-      </section>
+          <label className="field narrow">
+            <span className="cap">opens in (seconds)</span>
+            <input
+              type="number"
+              min={0}
+              inputMode="numeric"
+              value={opensIn}
+              onChange={(e) => setOpensIn(e.target.value)}
+              aria-invalid={resetError !== null}
+            />
+          </label>
+          {resetError && (
+            <p role="alert" className="field-error">
+              {resetError}
+            </p>
+          )}
+          <div className="actions-row">
+            <button type="button" className="primary" disabled={eventId === null || resetting} onClick={reset}>
+              Reset event
+            </button>
+          </div>
+          {message && (
+            <p role="status" className="notice success">
+              {message}
+            </p>
+          )}
+        </section>
+
+        <section className="panel" aria-label="Payment chaos">
+          <div className="panel-head">
+            <h3>Payment chaos</h3>
+          </div>
+          <p className="panel-note">Make payments fail, slow down or error on purpose, to watch the retries and the circuit breaker.</p>
+          <div className="form-row">
+            <label className="field">
+              Failure rate (%)
+              <input
+                type="number"
+                min={0}
+                max={100}
+                step="any"
+                value={failurePct}
+                disabled={!chaosLoaded}
+                {...chaosAria}
+                onChange={(e) => {
+                  touch('failureRate')
+                  setFailurePct(e.target.value)
+                }}
+              />
+            </label>
+            <label className="field">
+              Latency (ms)
+              <input
+                type="number"
+                min={0}
+                max={10000}
+                inputMode="numeric"
+                value={latency}
+                disabled={!chaosLoaded}
+                {...chaosAria}
+                onChange={(e) => {
+                  touch('latencyMs')
+                  setLatency(e.target.value)
+                }}
+              />
+            </label>
+            <label className="field">
+              Error rate (%)
+              <input
+                type="number"
+                min={0}
+                max={100}
+                step="any"
+                value={errorPct}
+                disabled={!chaosLoaded}
+                {...chaosAria}
+                onChange={(e) => {
+                  touch('errorRate')
+                  setErrorPct(e.target.value)
+                }}
+              />
+            </label>
+          </div>
+          {chaosError && (
+            <p id="chaos-error" role="alert" className="field-error">
+              {chaosError}
+            </p>
+          )}
+          <div className="actions-row">
+            <button type="button" className="primary" disabled={!chaosLoaded || chaosSaving} onClick={saveChaos}>
+              Save chaos settings
+            </button>
+          </div>
+          {chaosMessage && (
+            <p role="status" className="notice success">
+              {chaosMessage}
+            </p>
+          )}
+        </section>
+
+        <section className="panel wide" aria-label="Dead letters">
+          <div className="panel-head">
+            <h3>Dead letters</h3>
+          </div>
+          {dlq === null ? (
+            <p className="muted">{dlqError ? 'No data.' : 'Loading…'}</p>
+          ) : (
+            <>
+              <p className="dlq-count">
+                Dead letters: {dlq.length}
+                {dlq.length >= DLQ_LIMIT ? '+' : ''}
+              </p>
+              {dlq.length > 0 && (
+                <ul className="dlq-list">
+                  {dlq.slice(0, 5).map((m) => (
+                    <li key={m.messageId}>
+                      order {m.orderId ?? 'unknown'} · {m.reason ?? 'no reason recorded'}
+                    </li>
+                  ))}
+                </ul>
+              )}
+            </>
+          )}
+          {dlqError && (
+            <p role="alert" className="field-error">
+              {dlqError}
+            </p>
+          )}
+          <div className="actions-row">
+            <button type="button" className="primary" disabled={replaying || !dlq?.length} onClick={replay}>
+              Replay dead letters
+            </button>
+          </div>
+          {dlqRefreshError && (
+            <p role="alert" className="field-error">
+              {dlqRefreshError}
+            </p>
+          )}
+          {dlqMessage && (
+            <p role="status" className="notice success">
+              {dlqMessage}
+            </p>
+          )}
+        </section>
+      </div>
     </main>
   )
 }

@@ -63,7 +63,7 @@ export default function TicketLink({ orderId }: { orderId: number }) {
   // One live region that stays mounted, so the change from "Preparing" to "ready" is announced.
   return (
     <>
-      <p role="status" aria-live="polite" className="muted">
+      <p role="status" aria-live="polite" className="ticket-ready-text">
         {message}
       </p>
       {state.kind === 'ready' && (
