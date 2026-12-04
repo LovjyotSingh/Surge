@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'react'
 import { api } from '../api/client'
 import type { CatalogEvent, SearchParams } from '../api/types'
 import EventCard from '../components/EventCard'
-import { GENERIC_ERROR } from '../format'
+import { GENERIC_ERROR, capitalize } from '../format'
 
 interface Filters {
   q: string
@@ -109,8 +109,16 @@ export default function SearchPage() {
     setFilters((f) => ({ ...f, [key]: e.target.value }))
 
   return (
-    <main>
-      <h2>Search</h2>
+    <main className="page">
+      <header className="page-head">
+        <p className="eyebrow">Search</p>
+        <h2>
+          Find an <span className="serif">event</span>
+        </h2>
+        <p className="lead">
+          Every city, every category, and it forgives typos: <b>“coldply”</b> still finds Coldplay.
+        </p>
+      </header>
       <form className="filters" role="search" onSubmit={(e) => e.preventDefault()}>
         <label className="field wide">
           Search events
@@ -131,7 +139,7 @@ export default function SearchPage() {
             <option value="">All</option>
             {CATEGORIES.map((c) => (
               <option key={c} value={c}>
-                {c}
+                {capitalize(c)}
               </option>
             ))}
           </select>
@@ -166,7 +174,7 @@ export default function SearchPage() {
           {GENERIC_ERROR}
         </p>
       )}
-      <p aria-live="polite" className="muted">
+      <p aria-live="polite" className="result-status">
         {dateOrderBad ? '' : statusText}
       </p>
       <ul className="cards">
@@ -178,10 +186,12 @@ export default function SearchPage() {
         results.items.length < results.total &&
         results.status !== 'loading' &&
         results.filters === filters && (
-        <button type="button" disabled={loadingMore} onClick={loadMore}>
-          Load more
-        </button>
-      )}
+          <div className="load-more">
+            <button type="button" disabled={loadingMore} onClick={loadMore}>
+              Load more
+            </button>
+          </div>
+        )}
     </main>
   )
 }

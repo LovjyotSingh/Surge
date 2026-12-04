@@ -72,9 +72,11 @@ describe('SearchPage', () => {
     const link = screen.getByRole('link', { name: 'Coldplay Live' })
     expect(link).toHaveAttribute('href', '/events/7')
     expect(screen.getByText('Coldplay')).toBeInTheDocument()
-    expect(screen.getByText('Wankhede · Mumbai')).toBeInTheDocument()
+    // The card: category and city above the title, the venue on its own line, the lowest price in bold.
+    expect(screen.getByText('Concert · Mumbai')).toBeInTheDocument()
+    expect(screen.getByText('Wankhede')).toBeInTheDocument()
     expect(screen.getByText(/5 Dec 2026/)).toBeInTheDocument()
-    expect(screen.getByText('from ₹1800')).toBeInTheDocument()
+    expect(screen.getByText('₹1800').parentElement).toHaveTextContent('from ₹1800')
     expect(screen.getByText('123 seats left')).toBeInTheDocument()
     expect(screen.getByText('Showing 1 of 1 events.')).toBeInTheDocument()
   })

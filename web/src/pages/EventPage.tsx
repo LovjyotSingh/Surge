@@ -8,8 +8,11 @@ import { loginPath, verifyPath } from '../auth/redirect'
 import Countdown from '../components/Countdown'
 import SeatMap from '../components/SeatMap'
 import TicketLink from '../components/TicketLink'
-import { GENERIC_ERROR, formatInr, formatSaleTime } from '../format'
+import { cssVars } from '../cssVars'
+import { GENERIC_ERROR, capitalize, formatInr, formatPriceRange, formatSaleTime, placeText } from '../format'
 import useSeatStream from '../hooks/useSeatStream'
+
+const MAX_SEATS = 8
 
 type Notice = { kind: 'error' | 'info'; text: string; link?: { to: string; label: string } }
 
@@ -65,8 +68,8 @@ export default function EventPage() {
   const eventId = Number(raw)
   if (!/^\d+$/.test(raw) || !Number.isSafeInteger(eventId)) {
     return (
-      <main>
-        <p className="muted">Event not found.</p>
+      <main className="page">
+        <p className="empty">Event not found.</p>
       </main>
     )
   }
@@ -88,6 +91,8 @@ function EventView({ eventId }: { eventId: number }) {
   const [saleOpen, setSaleOpen] = useState(false)
   const [selected, setSelected] = useState<ReadonlySet<number>>(new Set())
   const [hold, setHold] = useState<HoldResponse | null>(null)
+  // How long the hold had left when it arrived: the bar's meter drains over exactly this.
+  const [holdMs, setHoldMs] = useState(0)
   const [order, setOrder] = useState<OrderResponse | null>(null)
   const [notice, setNotice] = useState<Notice | null>(null)
   const [busy, setBusy] = useState(false)
@@ -174,6 +179,7 @@ function EventView({ eventId }: { eventId: number }) {
       setNotice(null)
       idempotencyKey.current = crypto.randomUUID()
       setHold(res)
+      setHoldMs(Math.max(0, new Date(res.expiresAt).getTime() - Date.now()))
       setSelected(new Set(res.seatIds))
     } catch (err) {
       setNotice(describe(err, eventId))
@@ -225,7 +231,7 @@ function EventView({ eventId }: { eventId: number }) {
 
   if (loadFailed && !event) {
     return (
-      <main>
+      <main className="page">
         <p role="alert" className="notice error">
           {GENERIC_ERROR}
         </p>
@@ -234,18 +240,54 @@ function EventView({ eventId }: { eventId: number }) {
   }
   if (!event) {
     return (
-      <main>
+      <main className="page">
         <p className="muted">Loading…</p>
       </main>
     )
   }
 
+  const seatsLeft = event.seats.filter((s) => s.state === 'AVAILABLE').length
+  const chosen = event.seats.filter((s) => selected.has(s.id))
+  const estimate = chosen.reduce((sum, s) => sum + s.basePriceInr, 0)
+
   return (
-    <main>
-      <h2>{catalog?.title ?? event.title}</h2>
-      <p className="muted">
-        {catalog ? `${catalog.venueName} · ${catalog.city}` : event.venueName} · Sale opens {formatSaleTime(event.saleOpensAt, event.zoneId)}
-      </p>
+    <main className="page">
+      <Link to="/" className="back">
+        <span aria-hidden="true">←</span> All events
+      </Link>
+      <header className="ev-head">
+        {catalog && (
+          <p className="label">
+            {capitalize(catalog.category)} · {catalog.city}
+          </p>
+        )}
+        <h2>{catalog?.title ?? event.title}</h2>
+        <p className="ev-where">{catalog ? placeText(catalog.venueName, catalog.city) : event.venueName}</p>
+        <dl className="facts">
+          {catalog && (
+            <div>
+              <dt>Starts</dt>
+              <dd>{formatSaleTime(catalog.startsAt, catalog.zoneId)}</dd>
+            </div>
+          )}
+          <div>
+            <dt>Sale opens</dt>
+            <dd>{formatSaleTime(event.saleOpensAt, event.zoneId)}</dd>
+          </div>
+          <div>
+            <dt>Seats left</dt>
+            <dd>
+              {seatsLeft} of {event.seats.length}
+            </dd>
+          </div>
+          {catalog && (
+            <div>
+              <dt>Prices</dt>
+              <dd>{formatPriceRange(catalog.minPriceInr, catalog.maxPriceInr)}</dd>
+            </div>
+          )}
+        </dl>
+      </header>
 
       {!saleOpen && (
         <p className="banner">
@@ -253,9 +295,14 @@ function EventView({ eventId }: { eventId: number }) {
         </p>
       )}
 
-      <SeatMap seats={event.seats} selected={selected} onToggle={toggle} />
+      <SeatMap seats={event.seats} selected={selected} onToggle={toggle} maxSelect={MAX_SEATS} />
 
-      <section className="actions" aria-label="Booking">
+      <section className="booking" aria-label="Booking">
+        {hold && (
+          <div className="hold-meter" aria-hidden="true">
+            <i style={cssVars({ '--hold-ms': `${holdMs}ms` })} />
+          </div>
+        )}
         {notice && (
           <p role={notice.kind === 'error' ? 'alert' : 'status'} className={`notice ${notice.kind}`}>
             {notice.text}
@@ -269,30 +316,65 @@ function EventView({ eventId }: { eventId: number }) {
         )}
 
         {order ? (
-          <>
-            <p role="status" className="notice success">
-              Booked! Order #{order.orderId} — {formatInr(order.totalInr)}
-            </p>
-            <TicketLink orderId={order.orderId} />
-          </>
-        ) : hold ? (
-          <>
-            <p>
-              Seats held for you <Countdown target={hold.expiresAt} onDone={onHoldExpired} />
-            </p>
-            <button type="button" className="primary" disabled={busy} onClick={doPay}>
-              Pay {formatInr(hold.quotedTotalInr)}
-            </button>
-          </>
+          <div className="booked">
+            <div className="booked-status">
+              <p role="status" className="notice success">
+                Booked! Order #{order.orderId} — {formatInr(order.totalInr)}
+              </p>
+            </div>
+            <div className="booked-actions">
+              <TicketLink orderId={order.orderId} />
+              <Link to={`/tickets/${order.orderId}`} className="btn btn-sm">
+                View ticket
+              </Link>
+            </div>
+          </div>
         ) : (
-          <button
-            type="button"
-            className="primary"
-            disabled={!saleOpen || selected.size === 0 || busy}
-            onClick={doHold}
-          >
-            Hold {selected.size} seats
-          </button>
+          <div className="booking-row">
+            <div className="booking-seats">
+              <p className="label">
+                {hold ? 'Held for you' : chosen.length ? `${chosen.length} of ${MAX_SEATS} seats` : 'Your seats'}
+              </p>
+              {chosen.length > 0 ? (
+                <ul className="seat-chips" aria-label="Selected seats">
+                  {chosen.map((s) => (
+                    <li key={s.id} className={`seat-chip tier-${s.tier.toLowerCase()}`}>
+                      {s.rowLabel}
+                      {s.number}
+                    </li>
+                  ))}
+                </ul>
+              ) : (
+                <p className="hint">Pick seats on the map.</p>
+              )}
+            </div>
+            <div className="booking-total">
+              <span className="label">{hold ? 'Price locked' : 'Estimate'}</span>
+              <span className="sr-only">: </span>
+              <b>{formatInr(hold ? hold.quotedTotalInr : estimate)}</b>
+            </div>
+            <div className="booking-action">
+              {hold ? (
+                <>
+                  <p className="hold-line">
+                    Seats held for you <Countdown target={hold.expiresAt} onDone={onHoldExpired} />
+                  </p>
+                  <button type="button" className="primary" disabled={busy} onClick={doPay}>
+                    Pay {formatInr(hold.quotedTotalInr)}
+                  </button>
+                </>
+              ) : (
+                <button
+                  type="button"
+                  className="primary"
+                  disabled={!saleOpen || selected.size === 0 || busy}
+                  onClick={doHold}
+                >
+                  Hold {selected.size} seats
+                </button>
+              )}
+            </div>
+          </div>
         )}
       </section>
     </main>

@@ -16,6 +16,34 @@ export function formatSaleTime(iso: string, zoneId: string): string {
   }
 }
 
+/** Day and short month for a date badge ("05", "Dec"), in the event's own time zone. */
+export function dateBadge(iso: string, zoneId: string): { day: string; month: string } {
+  const date = new Date(iso)
+  const part = (options: Intl.DateTimeFormatOptions) => {
+    try {
+      return new Intl.DateTimeFormat('en-IN', { timeZone: zoneId, ...options }).format(date)
+    } catch {
+      return new Intl.DateTimeFormat('en-IN', { timeZone: 'UTC', ...options }).format(date)
+    }
+  }
+  return { day: part({ day: '2-digit' }), month: part({ month: 'short' }) }
+}
+
+/** "₹1499 – ₹4999", or one price when every seat costs the same. */
+export function formatPriceRange(min: number, max: number): string {
+  return min === max ? formatInr(min) : `${formatInr(min)} – ${formatInr(max)}`
+}
+
+/** "Wankhede Stadium · Mumbai", without repeating a city the venue name already ends with. */
+export function placeText(venueName: string, city: string): string {
+  return venueName.endsWith(city) ? venueName : `${venueName} · ${city}`
+}
+
+/** "concert" → "Concert". */
+export function capitalize(word: string): string {
+  return word.charAt(0).toUpperCase() + word.slice(1)
+}
+
 export const GENERIC_ERROR = 'Something went wrong — please try again.'
 
 /** Rupee amount as the UI shows it everywhere: no grouping, no trailing zeros. */
