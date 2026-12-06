@@ -11,7 +11,7 @@
 # Build stage: the official Maven image (Maven 3.9.16, the version .mvn/wrapper/maven-wrapper.properties pins, on
 # Temurin 25). Maven is already installed, so the build downloads nothing from Ubuntu's archive or the wrapper's
 # mirror (an Ubuntu archive outage once failed every Java image build on apt-get).
-FROM maven:3.9.16-eclipse-temurin-25-noble@sha256:93b8a14ea2f412782e4e842651273b4d903e35cc496284f178fbbe2d67d00976 AS build
+FROM maven:3.10.0-eclipse-temurin-26-noble@sha256:69a6c37f0a91fca2c9d0cdd684c9c0ea7b1bc00d4196749c24440b2e02ad163d AS build
 WORKDIR /src
 
 # Every module's pom must be present for the reactor (-pl … -am); .dockerignore keeps target/, web/, docs and
