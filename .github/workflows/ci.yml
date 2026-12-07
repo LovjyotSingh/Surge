@@ -108,12 +108,26 @@ jobs:
           CONTEXT: ${{ matrix.context }}
           MODULE: ${{ matrix.module }}
           PORT: ${{ matrix.port }}
+        # Eleven image jobs start at once on fresh runners, and each Java image downloads its Maven dependencies from
+        # Maven Central, which sometimes answers 429 Too Many Requests. A build that fails on a download is retried
+        # after a pause (artifacts already fetched stay in the BuildKit cache mount); any other failure fails at once.
         run: |
+          set -o pipefail
+          log="$RUNNER_TEMP/build.log"
           args=()
           if [ -n "$MODULE" ]; then
             args+=(--build-arg "MODULE=$MODULE" --build-arg "PORT=$PORT")
           fi
-          DOCKER_BUILDKIT=1 docker build -f "$DOCKERFILE" "${args[@]}" -t "surge/$IMAGE:ci" "$CONTEXT"
+          for attempt in 1 2 3; do
+            if DOCKER_BUILDKIT=1 docker build -f "$DOCKERFILE" "${args[@]}" -t "surge/$IMAGE:ci" "$CONTEXT" 2>&1 | tee "$log"; then
+              exit 0
+            fi
+            if ! grep -qE 'Could not transfer artifact|status code: 429|HTTP Status: 429' "$log" || [ "$attempt" -eq 3 ]; then
+              exit 1
+            fi
+            echo "::warning::Maven download failed on attempt $attempt (registry rate limit); retrying in $((attempt * 60))s"
+            sleep $((attempt * 60))
+          done
 
       - name: Trivy image scan (HIGH, CRITICAL with a fix)
         uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
