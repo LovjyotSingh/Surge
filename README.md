@@ -398,3 +398,13 @@ On Windows PowerShell use `.\mvnw.cmd -B verify`. You need JDK 25 and Node 24 fo
 | [docs/DEMO.md](docs/DEMO.md) | The script for recording a 4 to 6 minute demo |
 | [docs/DESIGN.md](docs/DESIGN.md) | The design for all phases: what is built, and why phase 4 was dropped |
 | [LEARN.md](LEARN.md), [SECURITY.md](SECURITY.md) | The learning guide: the security design and reporting |
+
+## License
+
+© 2026 Lovjyot Singh. All rights reserved.
+
+This is my own work, published so that recruiters and reviewers can read it. It is not open source. You may not copy, reuse, modify or redistribute this code or its design, in whole or in part, without my written permission. To ask, contact me through [lovjyotsingh.github.io](https://lovjyotsingh.github.io).
+
+Copies made without permission will be reported to GitHub with a DMCA takedown notice. GitHub removes infringing copies and can suspend accounts that infringe repeatedly.
+
+GitHub's Terms of Service let anyone view and fork this public repository on GitHub. Any other use needs my permission. Full terms: [LICENSE](LICENSE).
