@@ -42,12 +42,12 @@ updates:
     directory: /docker
     schedule:
       interval: weekly
-    # Java stays on the 25 LTS line (26 is not LTS). The build image's Maven moves with .mvn/wrapper, by hand.
+    # Java stays on the 25 LTS line (26 is not LTS). The build stage's Maven image moves with .mvn/wrapper, by hand.
     ignore:
       - dependency-name: "eclipse-temurin"
         update-types: ["version-update:semver-major"]
+      # Every update: Dependabot reads maven:3.9-eclipse-temurin-26-noble as newer than 3.9.16-eclipse-temurin-25-noble.
       - dependency-name: "maven"
-        update-types: ["version-update:semver-major", "version-update:semver-minor"]
     groups:
       docker-minor-patch:
         update-types: [minor, patch]
@@ -68,8 +68,8 @@ updates:
     ignore:
       - dependency-name: "eclipse-temurin"
         update-types: ["version-update:semver-major"]
+      # Every update: Dependabot reads maven:3.9-eclipse-temurin-26-noble as newer than 3.9.16-eclipse-temurin-25-noble.
       - dependency-name: "maven"
-        update-types: ["version-update:semver-major", "version-update:semver-minor"]
     groups:
       docker-minor-patch:
         update-types: [minor, patch]
@@ -82,8 +82,8 @@ updates:
     ignore:
       - dependency-name: "eclipse-temurin"
         update-types: ["version-update:semver-major"]
+      # Every update: Dependabot reads maven:3.9-eclipse-temurin-26-noble as newer than 3.9.16-eclipse-temurin-25-noble.
       - dependency-name: "maven"
-        update-types: ["version-update:semver-major", "version-update:semver-minor"]
     groups:
       docker-minor-patch:
         update-types: [minor, patch]
