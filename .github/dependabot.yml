@@ -9,9 +9,12 @@ updates:
       interval: weekly
     # Spring Boot minor upgrades are done by hand: 4.2 drops OpenTelemetry's Zipkin export (the tracing path here),
     # splits RabbitMQ into spring-boot-starter-rabbitmq and moves the OAuth2 resource server auto-configuration.
-    # springdoc and Nimbus (kept equal to Spring Security's version) move with Boot. Patch releases still arrive.
+    # springdoc, Nimbus (kept equal to Spring Security's version) and the Spring Cloud release train (2026.0 refuses to
+    # start on Boot 4.0) move with Boot. Patch releases still arrive.
     ignore:
       - dependency-name: "org.springframework.boot:*"
+        update-types: ["version-update:semver-major", "version-update:semver-minor"]
+      - dependency-name: "org.springframework.cloud:*"
         update-types: ["version-update:semver-major", "version-update:semver-minor"]
       - dependency-name: "org.springdoc:*"
         update-types: ["version-update:semver-major", "version-update:semver-minor"]
