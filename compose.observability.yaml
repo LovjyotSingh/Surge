@@ -100,7 +100,7 @@ services:
   # own container, not compose.yaml's es-init, so a failure here never keeps catalog-service from starting.
   es-obs-init:
     profiles: [observability]
-    image: docker.elastic.co/elasticsearch/elasticsearch:9.5.7@sha256:8aa3b18f6a26880f4c2fa1ffb37a48213e201b0b6a1a47412c66b1f5d533de91
+    image: docker.elastic.co/elasticsearch/elasticsearch:9.6.0@sha256:af6b869f3145a0f58406a780a6a212e50f54ab52f7eee94b402790d45858cb17
     entrypoint: ["/bin/bash", "/surge/init.sh"]
     # compose.yaml's x-one-shot (anchors do not cross files).
     restart: "no"
@@ -247,7 +247,7 @@ services:
   logstash:
     <<: *obs
     # Logstash and Kibana: the same version as compose.yaml's elasticsearch (update the three together).
-    image: docker.elastic.co/logstash/logstash:9.5.7@sha256:f5a6622629188d48b9e45ddc659384b35e097931ca2ea09df4394508ba900c21
+    image: docker.elastic.co/logstash/logstash:9.6.0@sha256:1d29ec360c788c3525e37e39440a230bbbeff250323bd9ef32761b8904cb518c
     # Settings are copied to a tmpfs so the root file system stays read-only: there they get a logstash.yml of our own
     # (API on 127.0.0.1 only, nothing else) and a keystore holding the writer's password, which the pipeline reads as
     # ${LOGSTASH_WRITER_PASSWORD}: never an environment variable. The image's entrypoint (which rewrites logstash.yml
@@ -290,7 +290,7 @@ services:
 
   kibana:
     <<: *obs
-    image: docker.elastic.co/kibana/kibana:9.5.7@sha256:e34ecf8da9b5d858cbdff21a9049b4f21ee99e1039933b20c4fbdf8b500eabf5
+    image: docker.elastic.co/kibana/kibana:9.6.0@sha256:3f5058edf5156bd99aa0c0fb0dac50a662f46e87b56fbbc64a98aa4b21a1e3d4
     # As for Logstash: the config directory is copied to a tmpfs (KBN_PATH_CONF), and kibana_system's password goes
     # into the keystore there (elasticsearch.password), never into an environment variable.
     entrypoint:

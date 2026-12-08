@@ -32,3 +32,6 @@ k8s/overlays/.deploy.*/
 
 # scripts/k8s/smoke.sh: its temporary overlay (removed when the script ends)
 k8s/jobs/.smoke.*/
+
+# CI only: the Maven repository handed to the image builds (see the images job in .github/workflows/ci.yml).
+.m2-seed/

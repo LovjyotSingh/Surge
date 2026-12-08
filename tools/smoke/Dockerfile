@@ -6,8 +6,11 @@
 FROM maven:3.9.16-eclipse-temurin-25-noble@sha256:93b8a14ea2f412782e4e842651273b4d903e35cc496284f178fbbe2d67d00976 AS build
 WORKDIR /src
 COPY . .
+# CI moves the Maven repository its backend job cached into .m2-seed in the context, so the parallel image builds do
+# not all download from Maven Central; elsewhere there is none and Maven downloads as usual.
 RUN --mount=type=cache,id=surge-m2-repository,target=/root/.m2/repository,sharing=shared \
-    mvn -B -q -DskipTests \
+    if [ -d .m2-seed ]; then cp -a .m2-seed/. /root/.m2/repository/ && rm -rf .m2-seed; fi \
+    && mvn -B -q -DskipTests \
         -Daether.syncContext.named.factory=file-lock -Daether.syncContext.named.nameMapper=file-gav \
         -pl tools/smoke -am package \
     && cp tools/smoke/target/smoke.jar /tmp/smoke.jar

@@ -112,6 +112,17 @@ jobs:
         with:
           persist-credentials: false
 
+      # Eleven image jobs start at once, and Maven Central answers 429 Too Many Requests when every Java image downloads
+      # its dependencies. So the Java images reuse the Maven repository the backend job cached (setup-java's key is the
+      # hash of every pom.xml, the same in both jobs); the JDK this step installs is not used.
+      - name: Restore the backend job's Maven repository
+        if: matrix.image != 'web'
+        uses: actions/setup-java@be666c2fcd27ec809703dec50e508c2fdc7f6654 # v5.2.0
+        with:
+          distribution: temurin
+          java-version: '25'
+          cache: maven
+
       - name: Build
         env:
           IMAGE: ${{ matrix.image }}
@@ -119,15 +130,21 @@ jobs:
           CONTEXT: ${{ matrix.context }}
           MODULE: ${{ matrix.module }}
           PORT: ${{ matrix.port }}
-        # Eleven image jobs start at once on fresh runners, and each Java image downloads its Maven dependencies from
-        # Maven Central, which sometimes answers 429 Too Many Requests. A build that fails on a download is retried
-        # after a pause (artifacts already fetched stay in the BuildKit cache mount); any other failure fails at once.
+        # The restored repository goes into the build context as .m2-seed, which the Java Dockerfiles copy into their
+        # Maven cache (hard links when possible; the original stays for setup-java's post step). A build that still
+        # fails on a download is retried after a pause (artifacts already fetched stay in the BuildKit cache mount);
+        # any other failure fails at once.
         run: |
           set -o pipefail
           log="$RUNNER_TEMP/build.log"
           args=()
           if [ -n "$MODULE" ]; then
             args+=(--build-arg "MODULE=$MODULE" --build-arg "PORT=$PORT")
+          fi
+          if [ "$IMAGE" != web ] && [ -d "$HOME/.m2/repository" ]; then
+            cp -al "$HOME/.m2/repository" "$CONTEXT/.m2-seed" 2>/dev/null \
+              || { rm -rf "$CONTEXT/.m2-seed"; cp -a "$HOME/.m2/repository" "$CONTEXT/.m2-seed"; }
+            echo "Maven repository handed to the build: $(du -sh "$CONTEXT/.m2-seed" | cut -f1)"
           fi
           for attempt in 1 2 3; do
             if DOCKER_BUILDKIT=1 docker build -f "$DOCKERFILE" "${args[@]}" -t "surge/$IMAGE:ci" "$CONTEXT" 2>&1 | tee "$log"; then

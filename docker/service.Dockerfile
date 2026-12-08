@@ -21,10 +21,13 @@ COPY . .
 ARG MODULE
 # -DskipTests, never -Dmaven.test.skip: the services' test classpath needs common's test-jar, which is only built
 # when test sources are compiled. The local repository is a BuildKit cache shared by the parallel builds; the
-# resolver's file locks keep concurrent downloads of the same artifact safe.
+# resolver's file locks keep concurrent downloads of the same artifact safe. CI moves the Maven repository its backend
+# job cached into .m2-seed in the context, so the parallel image builds do not all download from Maven Central;
+# elsewhere there is none and Maven downloads as usual.
 RUN --mount=type=cache,id=surge-m2-repository,target=/root/.m2/repository,sharing=shared \
     set -eu; \
     if [ -z "${MODULE:-}" ]; then echo "MODULE build arg is required" >&2; exit 1; fi; \
+    if [ -d .m2-seed ]; then cp -a .m2-seed/. /root/.m2/repository/; rm -rf .m2-seed; fi; \
     mvn -B -q -DskipTests \
         -Daether.syncContext.named.factory=file-lock -Daether.syncContext.named.nameMapper=file-gav \
         -pl "${MODULE}" -am package; \
