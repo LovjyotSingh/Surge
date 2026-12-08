@@ -27,7 +27,7 @@ public class TestcontainersConfig {
     @Bean
     @ServiceConnection
     ElasticsearchContainer elasticsearch() {
-        return new ElasticsearchContainer("docker.elastic.co/elasticsearch/elasticsearch:9.5.7")
+        return new ElasticsearchContainer("docker.elastic.co/elasticsearch/elasticsearch:9.6.0")
                 .withEnv("xpack.security.enabled", "false")
                 .withEnv("discovery.type", "single-node")
                 .withEnv("ES_JAVA_OPTS", "-Xms512m -Xmx512m");

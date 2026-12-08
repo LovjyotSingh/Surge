@@ -143,7 +143,7 @@ flowchart LR
     K -->|"orders.v1"| CA & NO
     BK -->|"ticket.requested"| Q[["RabbitMQ 4"]]
     Q -->|"tickets queue"| NO
-    CA --- ES[("Elasticsearch 9.5")]
+    CA --- ES[("Elasticsearch 9.6")]
     NO --> S3[("S3 / S3Mock<br/>ticket PDFs")]
     NO & AU --> MAIL["SMTP / Mailpit"]
     SVC -.->|"register, discover"| D["discovery<br/>Eureka :8761"]
@@ -173,7 +173,7 @@ Only nginx publishes a port (`127.0.0.1:8080`). The development overlay [compose
 | `redis`, `redis-edge` | `redis:7.4.12-alpine` | 6379 (booking's) | booking's holds and pub/sub; the gateway's rate limits and token denylist |
 | `kafka` (+ one-shot `kafka-init`) | `apache/kafka:4.3.1` | none | `orders.v1`, `catalog.v1` and their dead-letter topics; users and ACLs |
 | `rabbitmq` | `rabbitmq:4.4.1-management` | 15672 (UI) | The ticket exchange, queue and dead-letter queue |
-| `elasticsearch` (+ one-shot `es-init`) | Elasticsearch 9.5.7 | 9200 | The `events` search index |
+| `elasticsearch` (+ one-shot `es-init`) | Elasticsearch 9.6.0 | 9200 | The `events` search index |
 | `mailpit`, `s3mock` (dev overlay only) | `axllent/mailpit`, `adobe/s3mock` | 8025, 9090 | Fake email and fake S3 |
 | `loadtest`, `smoke` (run on demand) | [tools/loadtest/Dockerfile](tools/loadtest/Dockerfile), [tools/smoke/Dockerfile](tools/smoke/Dockerfile) | none | The 10,000-buyer test; the end-to-end checks |
 

@@ -80,7 +80,7 @@ flowchart LR
     K -->|"orders.v1"| CA & NO
     BK -->|"ticket.requested"| Q[["RabbitMQ 4"]]
     Q -->|"tickets queue"| NO
-    CA --- ES[("Elasticsearch 9.5")]
+    CA --- ES[("Elasticsearch 9.6")]
     NO --> S3[("S3 / S3Mock<br/>ticket PDFs")]
     NO & AU --> MAIL["SMTP / Mailpit"]
     SVC -.->|"register, discover"| D["discovery<br/>Eureka :8761"]
@@ -118,7 +118,7 @@ The observability overlay (phase 3) is optional and sits beside this platform; i
 | Redis 7 | Seat holds (Lua), idempotency keys, pub/sub (booking); edge rate limits and the token denylist (gateway, its own instance) |
 | Kafka 4.3 (KRaft) | `orders.v1` and `catalog.v1`, keyed by event id, dead-letter topics; SASL/SCRAM and ACLs |
 | RabbitMQ 4 | The `tickets` work queue with retries, a dead-letter exchange and queue; per-service users |
-| Elasticsearch 9.5 | Event search: English analysers, fuzzy matching, filters, geo distance |
+| Elasticsearch 9.6 | Event search: English analysers, fuzzy matching, filters, geo distance |
 | AWS SDK v2 + Adobe S3Mock | Ticket PDFs in S3 (S3Mock locally) |
 | OpenPDF + ZXing | PDF tickets with a QR code |
 | Spring Mail + Mailpit | Verification codes and ticket emails (Mailpit catches them locally) |
