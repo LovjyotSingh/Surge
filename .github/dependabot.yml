@@ -7,6 +7,16 @@ updates:
     directory: /
     schedule:
       interval: weekly
+    # Spring Boot minor upgrades are done by hand: 4.2 drops OpenTelemetry's Zipkin export (the tracing path here),
+    # splits RabbitMQ into spring-boot-starter-rabbitmq and moves the OAuth2 resource server auto-configuration.
+    # springdoc and Nimbus (kept equal to Spring Security's version) move with Boot. Patch releases still arrive.
+    ignore:
+      - dependency-name: "org.springframework.boot:*"
+        update-types: ["version-update:semver-major", "version-update:semver-minor"]
+      - dependency-name: "org.springdoc:*"
+        update-types: ["version-update:semver-major", "version-update:semver-minor"]
+      - dependency-name: "com.nimbusds:nimbus-jose-jwt"
+        update-types: ["version-update:semver-major", "version-update:semver-minor"]
     groups:
       maven-minor-patch:
         update-types: [minor, patch]
@@ -32,6 +42,12 @@ updates:
     directory: /docker
     schedule:
       interval: weekly
+    # Java stays on the 25 LTS line (26 is not LTS). The build image's Maven moves with .mvn/wrapper, by hand.
+    ignore:
+      - dependency-name: "eclipse-temurin"
+        update-types: ["version-update:semver-major"]
+      - dependency-name: "maven"
+        update-types: ["version-update:semver-major", "version-update:semver-minor"]
     groups:
       docker-minor-patch:
         update-types: [minor, patch]
@@ -48,6 +64,12 @@ updates:
     directory: /tools/loadtest
     schedule:
       interval: weekly
+    # Same as /docker: Java 25 LTS, Maven with the wrapper.
+    ignore:
+      - dependency-name: "eclipse-temurin"
+        update-types: ["version-update:semver-major"]
+      - dependency-name: "maven"
+        update-types: ["version-update:semver-major", "version-update:semver-minor"]
     groups:
       docker-minor-patch:
         update-types: [minor, patch]
@@ -56,6 +78,12 @@ updates:
     directory: /tools/smoke
     schedule:
       interval: weekly
+    # Same as /docker: Java 25 LTS, Maven with the wrapper.
+    ignore:
+      - dependency-name: "eclipse-temurin"
+        update-types: ["version-update:semver-major"]
+      - dependency-name: "maven"
+        update-types: ["version-update:semver-major", "version-update:semver-minor"]
     groups:
       docker-minor-patch:
         update-types: [minor, patch]
@@ -75,6 +103,12 @@ updates:
     directory: /
     schedule:
       interval: weekly
+    # A new major of a data store needs a migration plan: MySQL stays on the 8.4 LTS line and Redis on 7.4.
+    ignore:
+      - dependency-name: "mysql"
+        update-types: ["version-update:semver-major"]
+      - dependency-name: "redis"
+        update-types: ["version-update:semver-major"]
     groups:
       compose-minor-patch:
         update-types: [minor, patch]
