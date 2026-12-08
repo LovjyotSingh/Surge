@@ -15,7 +15,7 @@ RUN --mount=type=cache,id=surge-m2-repository,target=/root/.m2/repository,sharin
         -pl tools/loadtest -am package \
     && cp tools/loadtest/target/loadtest.jar /tmp/loadtest.jar
 
-FROM eclipse-temurin:25.0.5_8-jre-noble@sha256:e3b6f7887a50f20d8f07abf279d8a81a5953fb398a9555bd9edd56b9bd15968c
+FROM eclipse-temurin:25.0.5.1_2-jre-noble@sha256:22979b66470fe2b26bfe2716793388ddcc131cc6965772f1d0383c8154138fdd
 RUN groupadd --system --gid 10001 surge \
     && useradd --system --uid 10001 --gid 10001 --no-create-home --home-dir /nonexistent \
         --shell /usr/sbin/nologin surge \
