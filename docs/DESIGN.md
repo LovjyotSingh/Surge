@@ -45,7 +45,7 @@ The hard problem is the moment a big sale opens: thousands of users try to book 
 - **Java 25 (LTS).** Since JDK 24 (JEP 491), virtual threads are no longer pinned inside `synchronized` blocks.
 - **Spring Boot 4.0.9 and Spring Cloud 2025.1.4**, one Boot version across all modules.
 - **Build:** Maven Wrapper (`mvnw`), so no global Maven install is needed.
-- **Data and infrastructure (Docker images, pinned by digest):** MySQL 8.4, Redis 7.4, Kafka 4.1 (KRaft, single broker), RabbitMQ 4 (management UI), Elasticsearch 9.2 (single node), Mailpit and Adobe S3Mock (development overlay only), nginx 1.30. Observability overlay (phase 3, development and demos only): Prometheus, Alertmanager, Grafana, Logstash, Kibana (the same Elasticsearch node) and Zipkin.
+- **Data and infrastructure (Docker images, pinned by digest):** MySQL 8.4, Redis 7.4, Kafka 4.3 (KRaft, single broker), RabbitMQ 4 (management UI), Elasticsearch 9.5 (single node), Mailpit and Adobe S3Mock (development overlay only), nginx 1.30. Observability overlay (phase 3, development and demos only): Prometheus, Alertmanager, Grafana, Logstash, Kibana (the same Elasticsearch node) and Zipkin.
 - **Frontend:** Vite, React and TypeScript, tested with Vitest. A dark, minimal UI that works down to 320 px wide.
 
 ## 5. Architecture

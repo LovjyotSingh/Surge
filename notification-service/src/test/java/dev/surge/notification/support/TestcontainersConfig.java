@@ -34,7 +34,7 @@ public class TestcontainersConfig {
     @Bean
     @ServiceConnection
     KafkaContainer kafka() {
-        return new KafkaContainer("apache/kafka:4.1.2");
+        return new KafkaContainer("apache/kafka:4.3.1");
     }
 
     /** Booking owns orders.v1 in the real system; the audit consumer needs it to exist so it can subscribe. */

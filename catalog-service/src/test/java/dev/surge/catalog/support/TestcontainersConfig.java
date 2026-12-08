@@ -21,13 +21,13 @@ public class TestcontainersConfig {
     @Bean
     @ServiceConnection
     KafkaContainer kafka() {
-        return new KafkaContainer("apache/kafka:4.1.2");
+        return new KafkaContainer("apache/kafka:4.3.1");
     }
 
     @Bean
     @ServiceConnection
     ElasticsearchContainer elasticsearch() {
-        return new ElasticsearchContainer("docker.elastic.co/elasticsearch/elasticsearch:9.2.4")
+        return new ElasticsearchContainer("docker.elastic.co/elasticsearch/elasticsearch:9.5.7")
                 .withEnv("xpack.security.enabled", "false")
                 .withEnv("discovery.type", "single-node")
                 .withEnv("ES_JAVA_OPTS", "-Xms512m -Xmx512m");
