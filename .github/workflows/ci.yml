@@ -30,6 +30,17 @@ jobs:
           java-version: '25'
           cache: maven
 
+      # mvnw downloads Maven itself from Maven Central, which sometimes answers 429 to GitHub's runners. Fetch it first,
+      # with retries, so a refused download does not fail the build.
+      - name: Download Maven
+        run: |
+          for attempt in 1 2 3; do
+            if ./mvnw -B -q --version; then exit 0; fi
+            [ "$attempt" -lt 3 ] || exit 1
+            echo "::warning::Maven download failed on attempt $attempt; retrying in $((attempt * 30))s"
+            sleep $((attempt * 30))
+          done
+
       # Unit tests + integration tests of all 12 modules in the root pom. Testcontainers starts
       # MySQL, Redis, Kafka, RabbitMQ, Elasticsearch, S3Mock and Mailpit in Docker, which GitHub's
       # Ubuntu runners provide.
