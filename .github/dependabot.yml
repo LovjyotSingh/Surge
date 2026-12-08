@@ -112,6 +112,9 @@ updates:
         update-types: ["version-update:semver-major"]
       - dependency-name: "redis"
         update-types: ["version-update:semver-major"]
+      # compose.jenkins.yaml's image is built locally from tools/jenkins; no registry has it (looking it up on Docker
+      # Hub fails the update job). Its base image is covered by the /tools/jenkins entry above.
+      - dependency-name: "surge-jenkins"
     groups:
       compose-minor-patch:
         update-types: [minor, patch]
