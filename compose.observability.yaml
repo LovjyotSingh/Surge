@@ -129,7 +129,7 @@ services:
   # ---------------------------------------------------------------- metrics and alerts
   prometheus:
     <<: *obs
-    image: prom/prometheus:v3.16.0@sha256:e04987641b57704f408e31f6373ba4138ecf27cb4a165d24aabb6c38fddd0f06
+    image: prom/prometheus:v3.17.0@sha256:a6f2ddb4d32d78318cb4b13444db5bc15121785be19b74599ae1067a9a20761c
     # Writes the scrape user name to /tmp/metrics_user (prometheus.yml: username_file) from the same SURGE_METRICS_USER
     # the services get, then runs Prometheus with the arguments below. ($$ is a literal $ for Compose.)
     entrypoint:
@@ -185,7 +185,7 @@ services:
 
   grafana:
     <<: *obs
-    image: grafana/grafana:13.3.2@sha256:81556409ba48b2b922e0adb69a2511337d8ba7578f11962eefa6149a2d815101
+    image: grafana/grafana:13.4.0@sha256:0dcf4655bb133fe9f477dadc16c89b28d3da234b4598221ea693c391ac0d68b2
     environment:
       GF_SECURITY_ADMIN_USER: admin
       # Grafana reads the file itself ($$ is a literal $ for Compose): the variable holds the path, not the password.
@@ -336,7 +336,7 @@ services:
   # like the other long-running containers, so it imports again after a Docker restart (or a failed import).
   kibana-init:
     profiles: [observability]
-    image: curlimages/curl:8.23.0@sha256:3fb7e13e5d179a845c97d78204f3f1064d1907037f26a3ebf91710571151fd93
+    image: curlimages/curl:8.24.0@sha256:7e4453d5b75226300a567e6b7b865d8c0da503d1550bbf5cd57849d69c8d9d4c
     entrypoint: ["/bin/sh", "/surge/init.sh"]
     restart: unless-stopped
     # A small init as PID 1 passes `docker stop`'s SIGTERM on to the idle sleep (PID 1 itself would ignore it).
