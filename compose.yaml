@@ -218,7 +218,7 @@ services:
   rabbitmq:
     <<: *hardened
     cpu_shares: *cpu-background
-    image: rabbitmq:4.4.1-management@sha256:d74949457982b2e9d353f8c983f6b490b3b19b83c75209761c338df4c886fc52
+    image: rabbitmq:4.4.2-management@sha256:55a4d0c7057da93a9888eaba861745a673c863b6fd161e2bb01f0de4802c1df5
     profiles: [platform]
     user: "999:999"
     hostname: rabbitmq
