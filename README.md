@@ -2,7 +2,13 @@
 
 [![CI](https://github.com/LovjyotSingh/surge/actions/workflows/ci.yml/badge.svg)](https://github.com/LovjyotSingh/surge/actions/workflows/ci.yml)
 
-Surge is a flash-sale ticket booking platform. When a big sale opens, thousands of people try to book a few hundred seats in the same second. Surge has to sell every seat exactly once and stay responsive.
+Surge is a flash-sale ticketing platform built with Java 25, Spring Boot and React. Fans can explore a 3D venue, find up to eight seats together and hold them for five minutes. In a [local load test](#result), 10,000 simulated buyers competed for 500 seats. All 500 sold with zero double bookings.
+
+[![Watch the 30-second Surge demo showing the rotating 3D venue and four adjacent seats](docs/surge-preview.gif)](https://lovjyotsingh.github.io/assets/surge-preview.mp4)
+
+**[Watch the 30-second demo](https://lovjyotsingh.github.io/assets/surge-preview.mp4)** · [How booking works](docs/DESIGN.md) · [Load test results](#result)
+
+## Platform overview
 
 - **Phase 1** built the booking core: one Spring Boot service on Java 25 that keeps the rush in Redis (atomic seat holds written in Lua), writes orders to MySQL with optimistic locking, and pushes live seat updates to the browser.
 - **Phase 2** turns it into a Spring Cloud microservices platform: sign-up and login with JWTs through an API gateway, typo-tolerant event search in Elasticsearch, a separate payment service behind a circuit breaker, Kafka order events, and a RabbitMQ ticket queue that emails a PDF ticket (with a signed QR code) stored in S3. Every service verifies a gateway-signed identity token, every store and broker has its own credentials, and the whole stack runs hardened in Docker Compose.
