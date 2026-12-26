@@ -113,20 +113,20 @@ export default function SearchPage() {
       <header className="page-head">
         <p className="eyebrow">Search</p>
         <h2>
-          Find an <span className="serif">event</span>
+          Find an event
         </h2>
         <p className="lead">
-          Every city, every category, and it forgives typos: <b>“coldply”</b> still finds Coldplay.
+          Search by artist, event or venue, then narrow the results by city, date or price.
         </p>
       </header>
       <form className="filters" role="search" onSubmit={(e) => e.preventDefault()}>
         <label className="field wide">
           Search events
-          <input type="search" value={filters.q} onChange={set('q')} placeholder="Artist, title or venue" />
+          <input type="search" name="q" autoComplete="off" value={filters.q} onChange={set('q')} placeholder="Artist, title or venue…" />
         </label>
         <label className="field">
-          City
-          <input value={filters.city} onChange={set('city')} list="search-cities" />
+          Location
+          <input value={filters.city} onChange={set('city')} name="location" autoComplete="off" list="search-cities" />
           <datalist id="search-cities">
             {CITIES.map((c) => (
               <option key={c} value={c} />

@@ -1,11 +1,1 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="48" height="48" viewBox="0 0 48 48">
-  <defs>
-    <linearGradient id="surge" x1="0" y1="0" x2="1" y2="1">
-      <stop offset="0" stop-color="#ff8a3d"/>
-      <stop offset="0.55" stop-color="#ff3d81"/>
-      <stop offset="1" stop-color="#8b5cff"/>
-    </linearGradient>
-  </defs>
-  <rect width="48" height="48" rx="10" fill="#000"/>
-  <path d="M27.5 5 11 27h11l-3 16 18-24H26l3.5-14z" fill="url(#surge)"/>
-</svg>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 40 40"><rect width="40" height="40" rx="9" fill="#09090c"/><path fill="#c2ff42" d="M12 7h23l-5 7H7zm-4 10h20l-5 6H3zm2 9h22l-5 7H5z"/></svg>

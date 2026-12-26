@@ -1,6 +1,7 @@
 import { memo, useCallback, useEffect, useId, useMemo, useRef, useState } from 'react'
 import type { FocusEvent, KeyboardEvent, PointerEvent } from 'react'
 import type { SeatView, Tier } from '../api/types'
+import SeatTools from './SeatTools'
 import { cssVars } from '../cssVars'
 import { formatPriceRange } from '../format'
 import { TIER_NAME } from '../tiers'
@@ -10,6 +11,7 @@ interface Props {
   selected: ReadonlySet<number>
   onToggle: (seatId: number) => void
   maxSelect?: number
+  tools?: { locked: boolean; change: (ids: Set<number>) => void; image?: string }
 }
 
 const TIERS: Tier[] = ['PLATINUM', 'GOLD', 'SILVER']
@@ -154,7 +156,9 @@ const SeatRows = memo(function SeatRows({ sections, info, offset, cols, selected
  * name. The map is one tab stop: the arrow keys move between seats that can be picked (Home and End jump to the ends of
  * a row). Seats shrink to fit the box down to 20px; below that the box scrolls sideways, never the page.
  */
-export default function SeatMap({ seats, selected, onToggle, maxSelect = 8 }: Props) {
+export default function SeatMap({ seats, selected, onToggle, maxSelect = 8, tools }: Props) {
+  const [angled, setAngled] = useState(false)
+  const [rotation, setRotation] = useState(0)
   const full = selected.size >= maxSelect
   const idPrefix = useId()
   const gridRef = useRef<HTMLDivElement>(null)
@@ -248,13 +252,16 @@ export default function SeatMap({ seats, selected, onToggle, maxSelect = 8 }: Pr
     const observer = new ResizeObserver(check)
     observer.observe(el)
     return () => observer.disconnect()
-  }, [])
+  }, [angled, cols])
 
   const peek = peekId === null ? undefined : byId.get(peekId)
   const tiersHere = TIERS.filter((t) => info.has(t))
 
   return (
-    <div className="seatmap" style={cssVars({ '--cols': cols })}>
+    <div className={angled ? 'seatmap angled' : 'seatmap'} id="seat-map"
+      style={cssVars({ '--cols': cols, '--yaw': rotation + 'deg', '--rows': rows.length })}>
+      {tools && <SeatTools seats={seats} selected={selected} locked={tools.locked} change={tools.change}
+        max={maxSelect} angled={angled} switchView={setAngled} />}
       <div className="seatmap-top">
         <ul className="legend" aria-label="Seat tiers">
           {tiersHere.map((t) => (
@@ -286,9 +293,26 @@ export default function SeatMap({ seats, selected, onToggle, maxSelect = 8 }: Pr
         </ul>
       </div>
 
+      {angled && <div className="orbit">
+        <label>Rotate
+          <input aria-label="Rotate venue" type="range" min="-14" max="14" value={rotation}
+            aria-valuetext={rotation + '°'} onChange={(e) => setRotation(Number(e.target.value))} />
+        </label>
+        <button type="button" onClick={() => setRotation(0)}>Reset</button>
+        <small>Illustrative layout</small>
+      </div>}
       <div className="seat-scroll" ref={scrollRef}>
         <div className="seat-canvas">
-          <div className="stage">Stage</div>
+          <div className="stage">
+            {angled && <div className="stage-wall" aria-hidden="true">
+              <div className="rig" />
+              <div className="screen-set">
+                {[0,1,2].map((i) => <div key={i}>{tools?.image && <img src={tools.image} width="504" height="330" alt="" />}</div>)}
+              </div>
+              <i /><i /><i /><i />
+            </div>}
+            Stage
+          </div>
           <div
             ref={gridRef}
             className="seat-grid"

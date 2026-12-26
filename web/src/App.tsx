@@ -1,18 +1,22 @@
-import { useEffect, useRef } from 'react'
+import { lazy, Suspense, useEffect, useRef } from 'react'
 import type { ReactNode } from 'react'
 import { BrowserRouter, Link, Navigate, NavLink, Route, Routes, useLocation, useNavigate } from 'react-router'
 import { setUnauthorizedHandler } from './api/client'
 import { AuthProvider } from './auth/AuthContext'
 import { useAuth } from './auth/context'
 import { loginPath } from './auth/redirect'
-import EventPage from './pages/EventPage'
+import Icon from './components/Icons'
+import { SavedProvider } from './components/Saved'
+import { useSaved } from './saved'
 import EventsPage from './pages/EventsPage'
 import LoginPage from './pages/LoginPage'
-import OpsPage from './pages/OpsPage'
 import SearchPage from './pages/SearchPage'
 import SignupPage from './pages/SignupPage'
-import TicketPage from './pages/TicketPage'
 import VerifyPage from './pages/VerifyPage'
+
+const OpsPage = lazy(() => import('./pages/OpsPage'))
+const TicketPage = lazy(() => import('./pages/TicketPage'))
+const EventPage = lazy(() => import('./pages/EventPage'))
 
 /** A 401 on an authenticated call means the session is over: the client clears it, this sends the user to log in again. */
 function SessionGuard() {
@@ -52,6 +56,14 @@ function useCardGlow() {
   }, [])
 }
 
+function RouteTop() {
+  const { pathname } = useLocation()
+  useEffect(() => {
+    document.documentElement.scrollTop = 0
+  }, [pathname])
+  return null
+}
+
 function RequireAdmin({ children }: { children: ReactNode }) {
   const { user, isAdmin } = useAuth()
   if (!user) return <Navigate to={loginPath('/ops')} replace />
@@ -65,21 +77,11 @@ function RequireAdmin({ children }: { children: ReactNode }) {
   return children
 }
 
-/** The Surge bolt, in the portfolio's gradient. */
 function BrandMark() {
   return (
-    <span className="brand-mark" aria-hidden="true">
-      <svg viewBox="0 0 48 48" focusable="false">
-        <defs>
-          <linearGradient id="surge-bolt" x1="0" y1="0" x2="1" y2="1">
-            <stop offset="0" stopColor="#ff8a3d" />
-            <stop offset="0.55" stopColor="#ff3d81" />
-            <stop offset="1" stopColor="#8b5cff" />
-          </linearGradient>
-        </defs>
-        <path d="M27.5 3 9 28h12.5L18 45l21-27H26.5L30 3z" fill="url(#surge-bolt)" />
-      </svg>
-    </span>
+    <svg className="brand-mark" viewBox="0 0 36 32" fill="currentColor" aria-hidden="true">
+      <path d="M12 1h24l-6 8H6zm-6 11h23l-6 8H0zm0 11h24l-6 8H0z" />
+    </svg>
   )
 }
 
@@ -111,6 +113,7 @@ function UserMenu() {
 }
 
 function Header() {
+  const { ids } = useSaved()
   const { isAdmin } = useAuth()
   return (
     <header className="topbar">
@@ -125,7 +128,8 @@ function Header() {
           <NavLink to="/" end>
             Events
           </NavLink>
-          <NavLink to="/search">Search</NavLink>
+          <NavLink to="/search"><Icon name="search" size={16} /> Search</NavLink>
+          <NavLink to="/saved"><Icon name="heart" size={16} /> Saved{ids.length > 0 && <b>{ids.length}</b>}</NavLink>
           {isAdmin && <NavLink to="/ops">Ops</NavLink>}
         </nav>
         <UserMenu />
@@ -138,7 +142,7 @@ function Footer() {
   return (
     <footer className="foot">
       <div className="foot-inner">
-        <span>Surge · flash-sale ticketing on Java microservices</span>
+        <span>Surge · Live events</span>
         <a href="https://github.com/LovjyotSingh/Surge" target="_blank" rel="noopener noreferrer">
           Source on GitHub ↗
         </a>
@@ -153,27 +157,35 @@ export default function App() {
     <BrowserRouter>
       <AuthProvider>
         <SessionGuard />
-        <div className="shell">
-          <Header />
-          <Routes>
-            <Route path="/" element={<EventsPage />} />
-            <Route path="/search" element={<SearchPage />} />
-            <Route path="/events/:id" element={<EventPage />} />
-            <Route path="/tickets/:orderId" element={<TicketPage />} />
-            <Route path="/login" element={<LoginPage />} />
-            <Route path="/signup" element={<SignupPage />} />
-            <Route path="/verify" element={<VerifyPage />} />
-            <Route
-              path="/ops"
-              element={
-                <RequireAdmin>
-                  <OpsPage />
-                </RequireAdmin>
-              }
-            />
-          </Routes>
-          <Footer />
-        </div>
+        <RouteTop />
+        <SavedProvider>
+          <div className="shell">
+            <a className="skip" href="#main-content">Skip to content</a>
+            <Header />
+            <div id="main-content" tabIndex={-1} />
+            <Suspense fallback={<main className="page" role="status">Loading…</main>}>
+              <Routes>
+                <Route path="/" element={<EventsPage key="home" />} />
+                <Route path="/saved" element={<EventsPage key="saved" saved />} />
+                <Route path="/search" element={<SearchPage />} />
+                <Route path="/events/:id" element={<EventPage />} />
+                <Route path="/tickets/:orderId" element={<TicketPage />} />
+                <Route path="/login" element={<LoginPage />} />
+                <Route path="/signup" element={<SignupPage />} />
+                <Route path="/verify" element={<VerifyPage />} />
+                <Route
+                  path="/ops"
+                  element={
+                    <RequireAdmin>
+                      <OpsPage />
+                    </RequireAdmin>
+                  }
+                />
+              </Routes>
+            </Suspense>
+            <Footer />
+          </div>
+        </SavedProvider>
       </AuthProvider>
     </BrowserRouter>
   )

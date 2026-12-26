@@ -6,7 +6,9 @@ import type { CatalogEvent, EventDetail, HoldResponse, OrderResponse, SeatStateC
 import { useAuth } from '../auth/context'
 import { loginPath, verifyPath } from '../auth/redirect'
 import Countdown from '../components/Countdown'
+import { artwork } from '../artwork'
 import SeatMap from '../components/SeatMap'
+import TicketPreview from '../components/TicketPreview'
 import TicketLink from '../components/TicketLink'
 import { cssVars } from '../cssVars'
 import { GENERIC_ERROR, capitalize, formatInr, formatPriceRange, formatSaleTime, placeText } from '../format'
@@ -154,14 +156,14 @@ function EventView({ eventId }: { eventId: number }) {
   // A stream that opens again after a failure reloads the seat states it may have missed.
   useSeatStream(eventId, onStream, load)
 
-  const toggle = (id: number) => {
-    if (hold || order) return
+  const toggle = useCallback((id: number) => {
+    if (hold || order || busy) return
     setSelected((prev) => {
       const next = new Set(prev)
       if (!next.delete(id)) next.add(id)
       return next
     })
-  }
+  }, [hold, order, busy])
 
   // A busy service (503 service-busy) is retried by retryWhileBusy; meanwhile the user sees why nothing happened yet.
   const showBusy = () => setNotice({ kind: 'info', text: 'Busy, retrying…' })
@@ -251,11 +253,12 @@ function EventView({ eventId }: { eventId: number }) {
   const estimate = chosen.reduce((sum, s) => sum + s.basePriceInr, 0)
 
   return (
-    <main className="page">
+    <main className="page venue">
       <Link to="/" className="back">
         <span aria-hidden="true">←</span> All events
       </Link>
       <header className="ev-head">
+        {catalog && <TicketPreview event={catalog} chosen={chosen} />}
         {catalog && (
           <p className="label">
             {capitalize(catalog.category)} · {catalog.city}
@@ -271,7 +274,7 @@ function EventView({ eventId }: { eventId: number }) {
             </div>
           )}
           <div>
-            <dt>Sale opens</dt>
+            <dt>{saleOpen ? 'Sale opened' : 'Sale opens'}</dt>
             <dd>{formatSaleTime(event.saleOpensAt, event.zoneId)}</dd>
           </div>
           <div>
@@ -295,7 +298,8 @@ function EventView({ eventId }: { eventId: number }) {
         </p>
       )}
 
-      <SeatMap seats={event.seats} selected={selected} onToggle={toggle} maxSelect={MAX_SEATS} />
+      <SeatMap seats={event.seats} selected={selected} onToggle={toggle} maxSelect={MAX_SEATS}
+        tools={{ locked: Boolean(hold || order || busy), change: setSelected, image: catalog ? artwork(catalog) : undefined }} />
 
       <section className="booking" aria-label="Booking">
         {hold && (
@@ -336,7 +340,7 @@ function EventView({ eventId }: { eventId: number }) {
                 {hold ? 'Held for you' : chosen.length ? `${chosen.length} of ${MAX_SEATS} seats` : 'Your seats'}
               </p>
               {chosen.length > 0 ? (
-                <ul className="seat-chips" aria-label="Selected seats">
+                <ul className="seat-chips" aria-label="Selected seats" aria-live="polite">
                   {chosen.map((s) => (
                     <li key={s.id} className={`seat-chip tier-${s.tier.toLowerCase()}`}>
                       {s.rowLabel}
@@ -354,6 +358,9 @@ function EventView({ eventId }: { eventId: number }) {
               <b>{formatInr(hold ? hold.quotedTotalInr : estimate)}</b>
             </div>
             <div className="booking-action">
+              {!hold && selected.size === 0 && (
+                <a href="#seat-map" className="btn-solid jump-map">Choose seats ↓</a>
+              )}
               {hold ? (
                 <>
                   <p className="hold-line">
@@ -370,7 +377,7 @@ function EventView({ eventId }: { eventId: number }) {
                   disabled={!saleOpen || selected.size === 0 || busy}
                   onClick={doHold}
                 >
-                  Hold {selected.size} seats
+                  {selected.size ? 'Hold ' + selected.size + (selected.size === 1 ? ' seat' : ' seats') : 'Hold seats'}
                 </button>
               )}
             </div>

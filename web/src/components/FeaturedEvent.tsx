@@ -1,114 +1,100 @@
+import { useRef, useState } from 'react'
 import { Link } from 'react-router'
 import type { CatalogEvent } from '../api/types'
-import { cssVars } from '../cssVars'
+import { artwork, hasWideArt, poster, showTitle } from '../artwork'
 import { COUNTDOWN_WINDOW_MS } from '../featured'
-import { formatPriceRange, formatSaleTime, seatsLeftText } from '../format'
+import { formatSaleTime, placeText, seatsLeftText } from '../format'
 import Countdown from './Countdown'
-
-/**
- * One dot per seat (50 to a row), lit while the seat is still for sale. The lit share is rounded to whole columns so a
- * dot is never half lit.
- */
-function SeatDots({ total, left }: { total: number; left: number }) {
-  const cols = Math.max(1, Math.min(50, total))
-  const rows = Math.max(1, Math.ceil(total / cols))
-  const litCols = total > 0 ? Math.round((Math.max(0, left) / total) * cols) : 0
-  return (
-    <div
-      className="seat-dots"
-      aria-hidden="true"
-      style={cssVars({ '--cols': cols, '--rows': rows, '--lit': `${(litCols / cols) * 100}%` })}
-    />
-  )
-}
+import Icon from './Icons'
+import { SaveButton } from './Saved'
+import Stage from './Stage'
 
 interface Props {
-  event: CatalogEvent
+  shows: CatalogEvent[]
   now: number
-  /** The countdown reached zero: the sale is open. */
   onOpen: () => void
 }
 
-export default function FeaturedEvent({ event: e, now, onOpen }: Props) {
+export default function FeaturedEvent({ shows, now, onOpen }: Props) {
+  const [index, setIndex] = useState(0)
+  const gesture = useRef<{ x: number; y: number } | null>(null)
+  const e = shows[index] ?? shows[0]
   const opensAt = Date.parse(e.saleOpensAt)
-  const upcoming = opensAt > now
-  const sold = Math.max(0, e.totalSeats - e.seatsLeft)
-  const href = `/events/${e.id}`
-
+  const upcoming = opensAt > now && e.seatsLeft > 0
+  const past = Date.parse(e.startsAt) < now
+  const href = '/events/' + e.id
+  const title = showTitle(e.title)
+  const change = (by: number) => setIndex((i) => (i + by + shows.length) % shows.length)
   return (
-    <section className="hero glow" aria-labelledby="featured-title">
-      <div className="hero-grid">
-        <div className="hero-copy">
-          <p className="hero-badge">
-            <span className={upcoming ? 'dot soon' : 'dot'} aria-hidden="true" />
-            <b>Flash sale</b> {upcoming ? 'opens soon' : 'on sale now'}
-          </p>
-          <h2 id="featured-title" className="hero-title">
-            <Link to={href}>{e.title}</Link>
-          </h2>
-          <p className="hero-sub">
-            {e.artist ? (
-              <>
-                {e.artist} <span className="serif">live</span> at {e.venueName}
-              </>
-            ) : (
-              e.venueName
-            )}
-          </p>
-          <dl className="facts">
-            <div>
-              <dt>When</dt>
-              <dd>{formatSaleTime(e.startsAt, e.zoneId)}</dd>
+    <section className="spotlight" aria-label="Featured events" aria-roledescription="carousel"
+      onKeyDown={(event) => {
+        if (event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return
+        if (event.key !== 'ArrowLeft' && event.key !== 'ArrowRight') return
+        event.preventDefault()
+        change(event.key === 'ArrowRight' ? 1 : -1)
+      }}
+      onTouchStart={(event) => {
+        const touch = event.touches[0]
+        gesture.current = event.touches.length === 1 ? { x: touch.clientX, y: touch.clientY } : null
+      }}
+      onTouchCancel={() => { gesture.current = null }}
+      onTouchEnd={(event) => {
+        const start = gesture.current
+        gesture.current = null
+        if (!start || event.touches.length) return
+        const touch = event.changedTouches[0]
+        const dx = touch.clientX - start.x
+        if (Math.abs(dx) > Math.max(48, Math.abs(touch.clientY - start.y) * 1.6)) change(dx < 0 ? 1 : -1)
+      }}>
+      <div className={hasWideArt(e) ? 'backdrop' : 'backdrop inset'} key={'photo-' + e.id}>
+        <img src={artwork(e)} alt="" fetchPriority="high" width="1942" height="809" />
+      </div>
+      <Stage />
+      <div className="spot-inner">
+        <div aria-live="polite" aria-atomic="true">
+          <div className="spot-copy" role="group" aria-roledescription="slide" aria-label={(index + 1) + ' of ' + shows.length}>
+            <div className="kicker" key={e.id}>
+              <Icon name="bolt" fill size={17} />
+              {upcoming ? 'Coming soon' : past ? 'Featured show' : !e.seatsLeft ? 'Sold out' : 'Flash sale'}
+              <span className="kicker-rule" /> {e.artist || e.category}
             </div>
-            <div>
-              <dt>Where</dt>
-              <dd>{e.city}</dd>
+            <h2 className={title.length > 22 ? 'spot-title long' : 'spot-title'}>
+              <Link to={href}><span key={e.id}>{title}</span></Link>
+            </h2>
+            <div className="spot-info">
+              <span><Icon name="calendar" />{formatSaleTime(e.startsAt, e.zoneId)}</span>
+              <span><Icon name="pin" />{placeText(e.venueName, e.city)}</span>
             </div>
-            <div>
-              <dt>Tickets</dt>
-              <dd>{formatPriceRange(e.minPriceInr, e.maxPriceInr)}</dd>
+            {upcoming && <p className="opens">
+              {opensAt - now <= COUNTDOWN_WINDOW_MS
+                ? <>Sale opens in <Countdown key={e.id} target={e.saleOpensAt} onDone={onOpen} /></>
+                : 'Sale opens ' + formatSaleTime(e.saleOpensAt, e.zoneId)}
+            </p>}
+            <div className="spot-actions">
+              <Link to={href} className="btn-solid">
+                <Icon name="ticket" size={21} />
+                {upcoming || past || !e.seatsLeft ? 'View seats' : 'Get tickets'}
+              </Link>
+              <SaveButton id={e.id} title={title} />
+              <div className="spot-price">
+                <span>From <b>₹{e.minPriceInr.toLocaleString('en-IN')}</b></span>
+                <span>{past ? 'Past event' : seatsLeftText(e.seatsLeft)}</span>
+              </div>
             </div>
-          </dl>
-          <div className="hero-actions">
-            <Link to={href} className="btn-solid">
-              {upcoming ? 'See the seat map' : 'Choose your seats'}
-              <span className="arrow" aria-hidden="true">
-                →
-              </span>
-            </Link>
           </div>
         </div>
-
-        <div className="hero-panel">
-          {upcoming && opensAt - now <= COUNTDOWN_WINDOW_MS ? (
-            <div className="hero-count">
-              <p className="label">Sale opens in</p>
-              <Countdown target={e.saleOpensAt} onDone={onOpen} />
-            </div>
-          ) : upcoming ? (
-            <div>
-              <p className="label">Sale opens</p>
-              <p className="hero-big">
-                <span>{formatSaleTime(e.saleOpensAt, e.zoneId)}</span>
-              </p>
-            </div>
-          ) : (
-            <div>
-              <p className="label">Seats left</p>
-              <p className="hero-big">
-                <b>{e.seatsLeft}</b>
-                <span className="sr-only"> </span>
-                <span>of {e.totalSeats}</span>
-              </p>
-            </div>
-          )}
-          <SeatDots total={e.totalSeats} left={e.seatsLeft} />
-          <p className="hero-panel-foot">
-            <span>{sold} sold</span>
-            <span className="sr-only">, </span>
-            <span>{seatsLeftText(e.seatsLeft)}</span>
-          </p>
-        </div>
+        {shows.length > 1 && <div className="carousel-controls">
+          <div className="ticks" role="group" aria-label="Choose a featured show">
+            {shows.map((show, i) => (
+              <button type="button" key={show.id} aria-label={'Feature ' + showTitle(show.title)}
+                title={showTitle(show.title)} aria-current={i === index ? 'true' : undefined} onClick={() => setIndex(i)}>
+                <img src={poster(show)} alt="" width="86" height="56" fetchPriority="low" />
+              </button>
+            ))}
+          </div>
+          <button className="circle" aria-label="Previous event" type="button" onClick={() => change(-1)}><Icon name="back" /></button>
+          <button className="circle" aria-label="Next event" type="button" onClick={() => change(1)}><Icon name="forward" /></button>
+        </div>}
       </div>
     </section>
   )

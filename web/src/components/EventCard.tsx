@@ -1,59 +1,37 @@
 import { useState } from 'react'
 import { Link } from 'react-router'
 import type { CatalogEvent } from '../api/types'
-import { cssVars } from '../cssVars'
+import { poster, showTitle } from '../artwork'
 import { capitalize, dateBadge, formatInr, formatSaleTime, seatsLeftText } from '../format'
-
-function saleIsOpen(e: CatalogEvent, now: number): boolean {
-  return Date.parse(e.saleOpensAt) <= now
-}
-
-function SalePill({ event: e, now }: { event: CatalogEvent; now: number }) {
-  if (e.seatsLeft <= 0) return null
-  if (saleIsOpen(e, now)) return <span className="pill live">On sale</span>
-  const opens = dateBadge(e.saleOpensAt, e.zoneId)
-  return (
-    <span className="pill soon">
-      Opens {Number(opens.day)} {opens.month}
-    </span>
-  )
-}
+import { SaveButton } from './Saved'
+import Icon from './Icons'
 
 export default function EventCard({ event: e }: { event: CatalogEvent }) {
-  const [now] = useState(() => Date.now())
   const badge = dateBadge(e.startsAt, e.zoneId)
-  const leftPct = e.totalSeats > 0 ? Math.max(0, Math.min(100, (e.seatsLeft / e.totalSeats) * 100)) : 0
+  const opens = dateBadge(e.saleOpensAt, e.zoneId)
+  const title = showTitle(e.title)
+  const [now] = useState(() => Date.now())
+  const past = Date.parse(e.startsAt) < now
+  const upcoming = Date.parse(e.saleOpensAt) > now && e.seatsLeft > 0
   return (
-    <li className="ev-card glow">
-      <div className="ev-top">
-        <div className="ev-date" aria-hidden="true">
-          <span className="d">{badge.day}</span>
-          <span className="m">{badge.month}</span>
+    <li className="ev-card">
+      <div className="poster">
+        <img src={poster(e)} className={e.id === 1 ? 'wide-art' : undefined} width="504" height="330" loading="lazy" alt="" />
+        <div className="date-tile" aria-hidden="true">
+          <b>{badge.day}</b>{badge.month}
         </div>
-        <SalePill event={e} now={now} />
       </div>
+      <SaveButton id={e.id} title={title} />
       <div className="ev-body">
-        <p className="label">
-          {capitalize(e.category)} · {e.city}
-        </p>
-        <h3>
-          <Link to={`/events/${e.id}`}>{e.title}</Link>
-        </h3>
+        <p className="genre">{capitalize(e.category)} · {e.city}</p>
+        <h3><Link to={'/events/' + e.id}>{title}</Link><Icon name="arrow" /></h3>
         {e.artist && <p className="ev-artist">{e.artist}</p>}
         <p className="ev-meta">{e.venueName}</p>
         <p className="ev-meta">{formatSaleTime(e.startsAt, e.zoneId)}</p>
       </div>
-      <div className="ev-foot">
-        <p className="ev-foot-row">
-          <span>
-            from <b>{formatInr(e.minPriceInr)}</b>
-          </span>
-          <span className="sr-only">, </span>
-          <span>{seatsLeftText(e.seatsLeft)}</span>
-        </p>
-        <div className="meter" aria-hidden="true">
-          <i style={cssVars({ '--p': `${leftPct}%` })} />
-        </div>
+      <div className="ev-foot-row">
+        <span>from <b>{formatInr(e.minPriceInr)}</b></span>
+        <span>{past ? 'Past event' : upcoming ? 'Opens ' + Number(opens.day) + ' ' + opens.month : seatsLeftText(e.seatsLeft)}</span>
       </div>
     </li>
   )

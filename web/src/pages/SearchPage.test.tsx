@@ -22,7 +22,7 @@ function hit(over: Partial<CatalogEvent> = {}): CatalogEvent {
     venueName: 'Wankhede',
     city: 'Mumbai',
     zoneId: 'Asia/Kolkata',
-    startsAt: '2026-12-05T14:00:00Z',
+    startsAt: '2099-12-05T14:00:00Z',
     saleOpensAt: '2026-11-01T04:30:00Z',
     minPriceInr: 1800,
     maxPriceInr: 9000,
@@ -75,7 +75,7 @@ describe('SearchPage', () => {
     // The card: category and city above the title, the venue on its own line, the lowest price in bold.
     expect(screen.getByText('Concert · Mumbai')).toBeInTheDocument()
     expect(screen.getByText('Wankhede')).toBeInTheDocument()
-    expect(screen.getByText(/5 Dec 2026/)).toBeInTheDocument()
+    expect(screen.getByText(/5 Dec 2099/)).toBeInTheDocument()
     expect(screen.getByText('₹1800').parentElement).toHaveTextContent('from ₹1800')
     expect(screen.getByText('123 seats left')).toBeInTheDocument()
     expect(screen.getByText('Showing 1 of 1 events.')).toBeInTheDocument()
@@ -93,7 +93,7 @@ describe('SearchPage', () => {
     const user = userEvent.setup()
     mocked.search.mockResolvedValue(page([hit()]))
     renderPage()
-    await user.type(screen.getByLabelText('City'), 'Mumbai')
+    await user.type(screen.getByLabelText('Location'), 'Mumbai')
     await user.selectOptions(screen.getByLabelText('Category'), 'concert')
     await user.type(screen.getByLabelText('Max price (₹)'), '2500')
     await user.type(screen.getByLabelText('From'), '2026-12-01')
@@ -137,7 +137,7 @@ describe('SearchPage', () => {
     renderPage()
     await screen.findByRole('link', { name: 'Coldplay Live' })
     await user.click(screen.getByRole('button', { name: 'Load more' }))
-    await user.type(screen.getByLabelText('City'), 'Dubai')
+    await user.type(screen.getByLabelText('Location'), 'Dubai')
     expect(await screen.findByRole('link', { name: 'Fresh Result' })).toBeInTheDocument()
 
     await act(async () => finishMore({ items: [hit({ id: 8, title: 'Stale Page' })], total: 2, page: 1, size: 1 }))
@@ -155,7 +155,7 @@ describe('SearchPage', () => {
     renderPage()
     await screen.findByRole('button', { name: 'Load more' })
     // Still inside the 300 ms debounce window: a Load more here would ask for the OLD filters' next page.
-    fireEvent.change(screen.getByLabelText('City'), { target: { value: 'Dubai' } })
+    fireEvent.change(screen.getByLabelText('Location'), { target: { value: 'Dubai' } })
     expect(screen.queryByRole('button', { name: 'Load more' })).not.toBeInTheDocument()
   })
 

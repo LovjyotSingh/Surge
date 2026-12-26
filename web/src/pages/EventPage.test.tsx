@@ -1,4 +1,4 @@
-import { act, render, screen, waitFor } from '@testing-library/react'
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { MemoryRouter, Route, Routes, useLocation } from 'react-router'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -94,7 +94,7 @@ const hold = {
 
 async function pickSeatAndHold(user: ReturnType<typeof userEvent.setup>) {
   await user.click(await screen.findByRole('button', { name: /Row A seat 1,/ }))
-  await user.click(screen.getByRole('button', { name: 'Hold 1 seats' }))
+  await user.click(screen.getByRole('button', { name: 'Hold 1 seat' }))
 }
 
 beforeEach(() => {
@@ -114,6 +114,24 @@ afterEach(() => {
 })
 
 describe('EventPage', () => {
+  it('shares selections across both views and never holds a suggested group automatically', async () => {
+    const user = userEvent.setup()
+    renderPage()
+    await user.click(await screen.findByRole('button', { name: '3D view' }))
+    const angle = screen.getByRole('slider', { name: 'Rotate venue' })
+    fireEvent.change(angle, { target: { value: '1' } })
+    expect(angle).toHaveAttribute('aria-valuetext', '1°')
+    await user.click(screen.getByRole('button', { name: 'Find seats together' }))
+    await user.selectOptions(screen.getByLabelText('Group size'), '4')
+    await user.click(screen.getByRole('button', { name: 'Select seats' }))
+    expect(screen.getByRole('status')).toHaveTextContent('No block of 4 seats')
+    await user.selectOptions(screen.getByLabelText('Group size'), '3')
+    await user.click(screen.getByRole('button', { name: 'Select seats' }))
+    await user.click(screen.getByRole('button', { name: 'Map' }))
+    expect(screen.getByRole('button', { name: 'Hold 3 seats' })).toBeEnabled()
+    expect(mocked.hold).not.toHaveBeenCalled()
+  })
+
   it('reloads the seat states when the seat stream opens again after a failure', async () => {
     renderPage()
     expect(await screen.findByRole('button', { name: /Row A seat 2,/ })).toBeEnabled()
@@ -283,7 +301,7 @@ describe('EventPage', () => {
     await waitFor(() => expect(mocked.event).toHaveBeenCalledTimes(2))
     expect(screen.queryByRole('button', { name: /^Pay/ })).not.toBeInTheDocument()
     expect(screen.queryByText('Seats held for you')).not.toBeInTheDocument()
-    expect(screen.getByRole('button', { name: 'Hold 0 seats' })).toBeDisabled()
+    expect(screen.getByRole('button', { name: 'Hold seats' })).toBeDisabled()
   })
 
   it('handles seat taken', async () => {
@@ -414,6 +432,6 @@ describe('EventPage', () => {
     mocked.event.mockResolvedValue(detail(future()))
     renderPage()
     expect(await screen.findByText('Sale opens in')).toBeInTheDocument()
-    expect(screen.getByRole('button', { name: /^Hold \d+ seats$/ })).toBeDisabled()
+    expect(screen.getByRole('button', { name: 'Hold seats' })).toBeDisabled()
   })
 })
