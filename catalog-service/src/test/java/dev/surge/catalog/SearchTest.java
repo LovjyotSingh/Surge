@@ -57,7 +57,7 @@ class SearchTest {
         assertThat(ids(page)).contains(5L);
         EventView hit = page.items().stream().filter(e -> e.id() == 5).findFirst().orElseThrow();
         assertThat(hit.title()).isEqualTo("Coldplay Tribute Live");
-        assertThat(hit.venueName()).isEqualTo("Coca-Cola Arena, Dubai");
+        assertThat(hit.venueName()).isEqualTo("Mall of the Emirates, Dubai");
         assertThat(hit.city()).isEqualTo("Dubai");
         assertThat(hit.zoneId()).isEqualTo("Asia/Dubai");
         assertThat(hit.totalSeats()).isEqualTo(51);
@@ -75,7 +75,7 @@ class SearchTest {
         assertThat(search("q", "coldplay hamlet").items()).isEmpty();
         // the artist and the venue are searched too, with a typo
         assertThat(ids(search("q", "yelow skies"))).contains(5L);
-        assertThat(ids(search("q", "Coca Cola Arena"))).contains(2L, 5L);
+        assertThat(ids(search("q", "Mall of the Emirates"))).contains(2L, 5L, 10L);
     }
 
     @Test

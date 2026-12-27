@@ -64,6 +64,27 @@ describe('Discovery', () => {
     expect(screen.getByRole('link', { name: 'Old show' })).toBeInTheDocument()
   })
 
+  it('opens on Dubai Comedy Festival Night and keeps the larger concert available', async () => {
+    const user = userEvent.setup()
+    const comedy = { ...lineup[2], title: 'Dubai Comedy Festival Night', venueName: 'Mall of the Emirates, Dubai' }
+    open(false, [show, comedy])
+    const hero = within(await screen.findByRole('region', { name: 'Featured events' }))
+    expect(hero.getByRole('heading')).toHaveAccessibleName(comedy.title)
+    expect(hero.getByText(comedy.venueName)).toBeInTheDocument()
+    expect(hero.getByRole('link', { name: 'Get tickets' })).toHaveAttribute('href', '/events/10')
+    await user.click(hero.getByRole('button', { name: 'Next event' }))
+    expect(hero.getByRole('heading')).toHaveAccessibleName(show.title)
+  })
+
+  it('keeps the Dubai preview after the date without advertising it for sale', async () => {
+    const comedy = { ...lineup[2], title: 'Dubai Comedy Festival Night', startsAt: '2001-01-01T14:00:00Z' }
+    open(false, [show, comedy])
+    const hero = within(await screen.findByRole('region', { name: 'Featured events' }))
+    expect(hero.getByText('Past event')).toBeInTheDocument()
+    expect(hero.queryByRole('link', { name: 'Get tickets' })).not.toBeInTheDocument()
+    expect(within(screen.getByRole('list')).getAllByRole('link')).toHaveLength(1)
+  })
+
   it('keeps the hero and card hearts in sync and saves locally across visits', async () => {
     const user = userEvent.setup()
     const view = open()

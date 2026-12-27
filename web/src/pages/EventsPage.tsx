@@ -48,7 +48,9 @@ export default function EventsPage({ saved = false }: { saved?: boolean }) {
 
   const events = page?.content ?? []
   const future = events.filter((e) => Date.parse(e.startsAt) >= now)
-  const primary = pickFeatured(future.length ? future : events, now)
+  // Lead the showcase with the Dubai poster. The grid still follows dates and availability.
+  const spotlight = events.find(e => e.title === 'Dubai Comedy Festival Night' && e.city === 'Dubai')
+  const primary = spotlight ?? pickFeatured(future.length ? future : events, now)
   const shows = primary ? [primary, ...future
     .filter((e) => e.id !== primary.id && e.seatsLeft > 0)
     .sort((a, b) => Number(isPanorama(b)) - Number(isPanorama(a))).slice(0, 3)] : []

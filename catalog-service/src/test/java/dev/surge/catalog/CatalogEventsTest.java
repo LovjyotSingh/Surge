@@ -45,7 +45,7 @@ class CatalogEventsTest {
         assertThat(rows).extracting(r -> r.get("title")).containsExactly(
                 "Neon Nights Live — Flash Sale", "Desert Beats", "Marina Jazz Night");
         assertThat(rows).extracting(r -> r.get("venue_name")).containsExactly(
-                "Jawaharlal Nehru Stadium, Delhi", "Coca-Cola Arena, Dubai", "Esplanade Concert Hall, Singapore");
+                "Jawaharlal Nehru Stadium, Delhi", "Mall of the Emirates, Dubai", "Esplanade Concert Hall, Singapore");
         assertThat(rows).extracting(r -> r.get("zone_id")).containsExactly(
                 "Asia/Kolkata", "Asia/Dubai", "Asia/Singapore");
         assertThat(rows).extracting(r -> r.get("sale")).containsOnly("2026-01-01 00:00:00");
@@ -84,7 +84,7 @@ class CatalogEventsTest {
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.id").value(2))
                 .andExpect(jsonPath("$.title").value("Desert Beats"))
-                .andExpect(jsonPath("$.venueName").value("Coca-Cola Arena, Dubai"))
+                .andExpect(jsonPath("$.venueName").value("Mall of the Emirates, Dubai"))
                 .andExpect(jsonPath("$.totalSeats").value(100))
                 .andExpect(jsonPath("$.description").isNotEmpty());
     }
