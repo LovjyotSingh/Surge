@@ -4,9 +4,9 @@
 
 Surge is a flash-sale ticketing platform built with Java 25, Spring Boot and React. Fans can explore a 3D venue, find up to eight seats together and hold them for five minutes. In a [local load test](#result), 10,000 simulated buyers competed for 500 seats. All 500 sold with zero double bookings.
 
-[![Watch Dubai Comedy Festival Night in Surge, from browsing the lineup to selecting four adjacent seats in 3D](docs/surge-preview.gif)](https://lovjyotsingh.github.io/assets/surge-preview.mp4?v=narrated)
+[![Watch Dubai Comedy Festival Night in Surge, from browsing the lineup to selecting four adjacent seats in 3D](docs/surge-preview.gif)](https://lovjyotsingh.github.io/assets/surge-preview.mp4?v=dubai)
 
-**[Watch the 30-second Dubai walkthrough with voiceover](https://lovjyotsingh.github.io/assets/surge-preview.mp4?v=narrated)** · [How booking works](docs/DESIGN.md) · [Load test results](#result)
+**[Watch the 30-second Dubai walkthrough](https://lovjyotsingh.github.io/assets/surge-preview.mp4?v=dubai)** · [How booking works](docs/DESIGN.md) · [Load test results](#result)
 
 ## Platform overview
 
