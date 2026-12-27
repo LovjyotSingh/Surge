@@ -177,7 +177,7 @@ services:
   kafka:
     <<: *hardened
     cpu_shares: *cpu-background
-    image: apache/kafka:4.3.1@sha256:77e3df9054047a88b520d0cc46e16696d3b22022e1d580aeccd2632df6532837
+    image: apache/kafka:4.4.0@sha256:833b867a9585a141da455dc2b57431c65cbccb27f11c91f694444cca9f777e0f
     profiles: [platform]
     entrypoint: ["/bin/bash", "/surge/start.sh"]
     environment:
@@ -200,7 +200,7 @@ services:
 
   kafka-init:
     <<: *one-shot
-    image: apache/kafka:4.3.1@sha256:77e3df9054047a88b520d0cc46e16696d3b22022e1d580aeccd2632df6532837
+    image: apache/kafka:4.4.0@sha256:833b867a9585a141da455dc2b57431c65cbccb27f11c91f694444cca9f777e0f
     profiles: [platform]
     entrypoint: ["/bin/bash", "/surge/init.sh"]
     secrets:
@@ -218,7 +218,7 @@ services:
   rabbitmq:
     <<: *hardened
     cpu_shares: *cpu-background
-    image: rabbitmq:4.4.1-management@sha256:d74949457982b2e9d353f8c983f6b490b3b19b83c75209761c338df4c886fc52
+    image: rabbitmq:4.4.2-management@sha256:55a4d0c7057da93a9888eaba861745a673c863b6fd161e2bb01f0de4802c1df5
     profiles: [platform]
     user: "999:999"
     hostname: rabbitmq
