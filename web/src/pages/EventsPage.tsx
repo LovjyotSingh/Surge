@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react'
 import { Link, useSearchParams } from 'react-router'
 import { api } from '../api/client'
 import type { CatalogPage } from '../api/types'
+import TicketPair from '../components/TicketPair'
 import EventCard from '../components/EventCard'
 import FeaturedEvent from '../components/FeaturedEvent'
 import Icon from '../components/Icons'
@@ -16,6 +17,9 @@ export default function EventsPage({ saved = false }: { saved?: boolean }) {
   const [now, setNow] = useState(() => Date.now())
   const [params, setParams] = useSearchParams()
   const category = params.get('category') || ''
+  const sortBy = params.get('order')
+  const order = sortBy === 'price' || sortBy === 'seats' ? sortBy : ''
+  const lineup = params.get('view') === 'lineup'
   const city = params.get('location') || ''
   const showPast = params.get('when') === 'past'
   const update = (changes: Record<string, string>) => {
@@ -51,6 +55,24 @@ export default function EventsPage({ saved = false }: { saved?: boolean }) {
     archive ? events.filter((e) => Date.parse(e.startsAt) < now) : future
   const filtered = pool.filter((e) => (!category || e.category === category) && (!city || e.city === city))
 
+  if (page && saved && pool.length === 0) {
+    return (
+      <main className="empty-collection page-head" id="content">
+        <TicketPair saved />
+        <h2>Saved events</h2>
+        <p>Tap the heart on a show to save it here.</p>
+        <Link className="btn-solid" to="/">Explore events <Icon name="forward" /></Link>
+      </main>
+    )
+  }
+
+  // Sort the filtered copy only. The featured order and results from the API stay intact.
+  filtered.sort((a, b) => {
+    const difference = order === 'price' ? a.minPriceInr - b.minPriceInr :
+      order === 'seats' ? b.seatsLeft - a.seatsLeft : 0
+    return difference || Date.parse(a.startsAt) - Date.parse(b.startsAt)
+  })
+
   return (
     <main className="catalog" id="content">
       {error && <p role="alert" className="notice error">{GENERIC_ERROR} <button type="button" onClick={() => window.location.reload()}>Retry</button></p>}
@@ -61,7 +83,13 @@ export default function EventsPage({ saved = false }: { saved?: boolean }) {
       {!saved && primary && <FeaturedEvent key={primary.id} shows={shows} now={now} onOpen={() => setNow(Date.now())} />}
       {page && <section className="page listings" aria-labelledby="all-events">
         <div className="listing-head">
-          <h2 id="all-events">{saved ? 'Saved events' : archive ? 'Past events' : 'Explore events'}</h2>
+          <div className="listing-title">
+            <h2 id="all-events">{saved ? 'Saved events' : archive ? 'Past events' : 'Explore events'}</h2>
+            <div className="layout-picker" role="group" aria-label="Event layout">
+              <button type="button" aria-label="Grid view" title="Grid view" aria-pressed={!lineup} onClick={() => update({ view: '' })}><Icon name="grid" size={17} /></button>
+              <button type="button" aria-label="Lineup view" title="Lineup view" aria-pressed={lineup} onClick={() => update({ view: 'lineup' })}><Icon name="list" size={19} /></button>
+            </div>
+          </div>
           <div className="filter-row">
             <div className="categories" role="group" aria-label="Event category">
               {['', ...categories].map((c) => (
@@ -70,25 +98,35 @@ export default function EventsPage({ saved = false }: { saved?: boolean }) {
                 </button>
               ))}
             </div>
-            <label className="city-select">
-              <Icon name="pin" size={16} />
-              <select value={city} aria-label="Filter by location" onChange={(e) => update({ location: e.target.value })}>
-                <option value="">All location</option>
-                {cities.map((c) => <option key={c}>{c}</option>)}
-              </select>
-              <Icon name="down" size={14} />
-            </label>
+            <div className="pickers">
+              <label className="city-select">
+                <Icon name="pin" size={16} />
+                <select value={city} aria-label="Filter by location" onChange={(e) => update({ location: e.target.value })}>
+                  <option value="">All location</option>
+                  {cities.map((c) => <option key={c}>{c}</option>)}
+                </select>
+                <Icon name="down" size={14} />
+              </label>
+              <label className="city-select">
+                <Icon name="sort" size={16} />
+                <select value={order} aria-label="Sort events" onChange={(e) => update({ order: e.target.value })}>
+                  <option value="">By date</option>
+                  <option value="price">Lowest price</option>
+                  <option value="seats">Most seats</option>
+                </select>
+                <Icon name="down" size={14} />
+              </label>
+            </div>
           </div>
         </div>
         {filtered.length === 0 && <p className="empty">
-          {!events.length ? 'No events yet.' : saved && !pool.length
-            ? <>Tap the heart on a show to save it here. <Link to="/">Explore events</Link></>
+          {!events.length ? 'No events yet.'
             : <>No events match these filters.{' '}
               <button type="button" onClick={() => update({ category: '', location: '' })}>Clear filters</button>
             </>}
         </p>}
         <p className="sr-only" role="status">{filtered.length} matching events</p>
-        <ul className="cards">{filtered.map((e) => <EventCard key={e.id} event={e} />)}</ul>
+        <ul className={lineup ? 'cards lineup' : 'cards'}>{filtered.map((e) => <EventCard key={e.id} event={e} />)}</ul>
         {!saved && future.length > 0 && future.length < events.length && <div className="more">
           <button type="button" onClick={() => {
             update({ when: showPast ? '' : 'past' })

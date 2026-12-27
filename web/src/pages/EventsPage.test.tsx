@@ -81,4 +81,57 @@ describe('Discovery', () => {
     expect(await screen.findByRole('heading', { name: 'Past events' })).toBeInTheDocument()
     expect(screen.getByRole('link', { name: 'View seats' })).toHaveAttribute('href', '/events/1')
   })
+
+  it('flips a sleeve, keeps focus and resets to the front of the next record', async () => {
+    const user = userEvent.setup()
+    open(false, [{ ...show, description: 'A live band' }, lineup[2]])
+    const flip = await screen.findByRole('button', { name: 'Flip cover for event details' })
+    await user.click(flip)
+    expect(flip).toHaveAttribute('aria-expanded', 'true')
+    expect(flip).toHaveAccessibleDescription('A live band ₹100 – ₹500')
+    await user.keyboard('{ArrowRight}')
+    expect(flip).toHaveFocus()
+    expect(flip).toHaveAttribute('aria-expanded', 'false')
+    expect(screen.getByRole('link', { name: 'Get tickets' })).toHaveAttribute('href', '/events/10')
+    await user.keyboard('{ArrowLeft}')
+    expect(flip).toHaveAttribute('aria-expanded', 'false')
+  })
+
+  it('changes records on a horizontal drag without also flipping the new sleeve', async () => {
+    const user = userEvent.setup()
+    open()
+    const target = await screen.findByRole('button', { name: 'Flip cover for event details' })
+    await user.pointer([
+      { keys: '[MouseLeft>]', target, coords: { clientX: 200, clientY: 50 } },
+      { target, coords: { clientX: 50, clientY: 55 } },
+      { keys: '[/MouseLeft]', target },
+    ])
+    expect(screen.getByRole('link', { name: 'Get tickets' })).toHaveAttribute('href', '/events/10')
+    expect(target).toHaveAttribute('aria-expanded', 'false')
+    await user.click(target)
+    expect(target).toHaveAttribute('aria-expanded', 'true')
+  })
+
+  it('sorts a filtered lineup without reordering the carousel or changing the selected layout', async () => {
+    const user = userEvent.setup()
+    open(false, [show, { ...lineup[2], minPriceInr: 50, seatsLeft: 32, startsAt: '2099-01-02T14:30:00Z' }])
+    const list = await screen.findByRole('list')
+    const order = () => within(list).getAllByRole('link').map((link) => link.textContent)
+    await user.click(screen.getByRole('button', { name: 'Lineup view' }))
+    expect(list).toHaveClass('lineup')
+    const sort = screen.getByLabelText('Sort events')
+    await user.selectOptions(sort, 'price')
+    expect(order()).toEqual(['Laughs', 'Pop night'])
+    await user.click(screen.getByRole('button', { name: 'Comedy' }))
+    expect(order()).toEqual(['Laughs'])
+    expect(sort).toHaveValue('price')
+    await user.click(screen.getByRole('button', { name: 'All' }))
+    await user.selectOptions(sort, 'seats')
+    expect(order()).toEqual(['Pop night', 'Laughs'])
+    expect(list).toHaveClass('lineup')
+    expect(screen.getByRole('link', { name: 'Get tickets' })).toHaveAttribute('href', '/events/13')
+    await user.click(screen.getByRole('button', { name: 'Grid view' }))
+    expect(list).not.toHaveClass('lineup')
+    expect(sort).toHaveValue('seats')
+  })
 })

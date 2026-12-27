@@ -53,6 +53,25 @@ afterEach(() => {
 })
 
 describe('SearchPage', () => {
+  it('sets the local start date and clears the entire filter set', async () => {
+    const user = userEvent.setup()
+    mocked.search.mockResolvedValue(page([hit()]))
+    renderPage()
+    const clear = screen.getByRole('button', { name: 'Clear filters' })
+    expect(clear).toBeDisabled()
+    await user.type(screen.getByLabelText('Location'), 'Delhi')
+    await user.click(screen.getByRole('button', { name: 'From today' }))
+    const today = new Date()
+    const local = new Date(today.getFullYear(), today.getMonth(), today.getDate())
+    await waitFor(() => expect(mocked.search).toHaveBeenCalledWith(
+      expect.objectContaining({ from: local.toISOString(), city: 'Delhi' })))
+    await user.click(clear)
+    expect(screen.getByLabelText('From')).toHaveValue('')
+    expect(screen.getByLabelText('Location')).toHaveValue('')
+    expect(clear).toBeDisabled()
+  })
+
+
   it('debounces typing into one request at exactly 300 ms and renders result cards', async () => {
     vi.useFakeTimers()
     mocked.search.mockResolvedValue(page([hit()]))

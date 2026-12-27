@@ -50,7 +50,7 @@ html {
 
 body {
   margin: 0;
-  min-width: 320px;
+  min-width: min(100%,320px);
   background: var(--bg);
   color: var(--ink);
   font: 400 15.5px/1.6 var(--f-sans);
@@ -318,7 +318,7 @@ input[type='date'] {
 }
 
 input[type='date']::-webkit-calendar-picker-indicator {
-  filter: invert(0.75);
+  opacity: .8;
   cursor: pointer;
 }
 

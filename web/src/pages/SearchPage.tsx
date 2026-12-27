@@ -1,6 +1,8 @@
 import { useEffect, useRef, useState } from 'react'
 import { api } from '../api/client'
 import type { CatalogEvent, SearchParams } from '../api/types'
+import TicketPair from '../components/TicketPair'
+import Icon from '../components/Icons'
 import EventCard from '../components/EventCard'
 import { GENERIC_ERROR, capitalize } from '../format'
 
@@ -46,6 +48,12 @@ interface Results {
 }
 
 export default function SearchPage() {
+  const [localDate] = useState(() => {
+    const today = new Date()
+    const month = String(today.getMonth() + 1).padStart(2, '0')
+    const day = String(today.getDate()).padStart(2, '0')
+    return [today.getFullYear(), month, day].join('-')
+  })
   const [filters, setFilters] = useState<Filters>(NO_FILTERS)
   const [results, setResults] = useState<Results>({
     status: 'loading',
@@ -109,15 +117,10 @@ export default function SearchPage() {
     setFilters((f) => ({ ...f, [key]: e.target.value }))
 
   return (
-    <main className="page">
+    <main className="page find">
       <header className="page-head">
-        <p className="eyebrow">Search</p>
-        <h2>
-          Find an event
-        </h2>
-        <p className="lead">
-          Search by artist, event or venue, then narrow the results by city, date or price.
-        </p>
+        <h2>Find an event</h2>
+        <TicketPair />
       </header>
       <form className="filters" role="search" onSubmit={(e) => e.preventDefault()}>
         <label className="field wide">
@@ -126,7 +129,7 @@ export default function SearchPage() {
         </label>
         <label className="field">
           Location
-          <input value={filters.city} onChange={set('city')} name="location" autoComplete="off" list="search-cities" />
+          <input value={filters.city} onChange={set('city')} name="location" placeholder="Any city" autoComplete="off" list="search-cities" />
           <datalist id="search-cities">
             {CITIES.map((c) => (
               <option key={c} value={c} />
@@ -146,7 +149,7 @@ export default function SearchPage() {
         </label>
         <label className="field">
           Max price (₹)
-          <input type="number" min={0} inputMode="numeric" value={filters.maxPrice} onChange={set('maxPrice')} />
+          <input type="number" min={0} placeholder="Any price" inputMode="numeric" value={filters.maxPrice} onChange={set('maxPrice')} />
         </label>
         <label className="field">
           From
@@ -162,6 +165,14 @@ export default function SearchPage() {
             aria-describedby={dateOrderBad ? 'date-order-error' : undefined}
           />
         </label>
+        <div className="find-tools">
+          <button type="button" aria-pressed={filters.from === localDate}
+            onClick={() => setFilters((f) => ({ ...f, from: f.from === localDate ? '' : localDate }))}>
+            <Icon name="calendar" size={16} /> From today
+          </button>
+          <button type="button" disabled={!Object.values(filters).some(Boolean)}
+            onClick={() => setFilters(NO_FILTERS)}>Clear filters</button>
+        </div>
       </form>
       {dateOrderBad && (
         <p id="date-order-error" role="alert" className="field-error">

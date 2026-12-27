@@ -7,6 +7,7 @@ import '@fontsource/instrument-serif/latin-400-italic.css'
 import '@fontsource/anton/latin-400.css'
 import './styles.css'
 import './showtime.css'
+import './records.css'
 import './venue.css'
 import App from './App.tsx'
 

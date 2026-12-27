@@ -1,4 +1,7 @@
 const paths = {
+  sort: 'M3 6h18M3 12h12M3 18h6',
+  flip: 'M4 11a8 8 0 1 1 2 6M4 5v6h6',
+  list: 'M3 6h2m4 0h12M3 12h2m4 0h12M3 18h2m4 0h12',
   cube: 'M12 2 3 7v10l9 5 9-5V7ZM3 7l9 5 9-5M12 12v10',
   grid: 'M3 3h7v7H3zM14 3h7v7h-7zM3 14h7v7H3zM14 14h7v7h-7z',
   search: 'M21 21l-5-5 M18 10.5a7.5 7.5 0 1 1-15 0 7.5 7.5 0 0 1 15 0',
