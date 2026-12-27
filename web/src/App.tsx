@@ -6,6 +6,7 @@ import { AuthProvider } from './auth/AuthContext'
 import { useAuth } from './auth/context'
 import { loginPath } from './auth/redirect'
 import Icon from './components/Icons'
+import QuickFind from './components/QuickFind'
 import { SavedProvider } from './components/Saved'
 import { useSaved } from './saved'
 import EventsPage from './pages/EventsPage'
@@ -90,7 +91,7 @@ function UserMenu() {
   if (!user) {
     return (
       <div className="user-menu">
-        <Link to="/login">Log in</Link>
+        <Link className="login-link" to="/login">Log in</Link>
         <Link to="/signup" className="btn-solid">
           Sign up
         </Link>
@@ -125,11 +126,11 @@ function Header() {
           </Link>
         </h1>
         <nav aria-label="Main" className="main-nav">
-          <NavLink to="/" end>
+          <NavLink className="home-link" to="/" end>
             Events
           </NavLink>
-          <NavLink to="/search"><Icon name="search" size={16} /> Search</NavLink>
-          <NavLink to="/saved"><Icon name="heart" size={16} /> Saved{ids.length > 0 && <b>{ids.length}</b>}</NavLink>
+          <QuickFind />
+          <NavLink to="/saved" className="saved-link"><Icon name="heart" size={19} /><span>Saved</span>{ids.length > 0 && <b>{ids.length}</b>}</NavLink>
           {isAdmin && <NavLink to="/ops">Ops</NavLink>}
         </nav>
         <UserMenu />

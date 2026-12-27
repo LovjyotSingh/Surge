@@ -82,10 +82,10 @@ describe('Discovery', () => {
     expect(screen.getByRole('link', { name: 'View seats' })).toHaveAttribute('href', '/events/1')
   })
 
-  it('flips a sleeve, keeps focus and resets to the front of the next record', async () => {
+  it('opens event notes, keeps focus and restores the poster after changing shows', async () => {
     const user = userEvent.setup()
     open(false, [{ ...show, description: 'A live band' }, lineup[2]])
-    const flip = await screen.findByRole('button', { name: 'Flip cover for event details' })
+    const flip = await screen.findByRole('button', { name: 'Show info' })
     await user.click(flip)
     expect(flip).toHaveAttribute('aria-expanded', 'true')
     expect(flip).toHaveAccessibleDescription('A live band ₹100 – ₹500')
@@ -97,10 +97,10 @@ describe('Discovery', () => {
     expect(flip).toHaveAttribute('aria-expanded', 'false')
   })
 
-  it('changes records on a horizontal drag without also flipping the new sleeve', async () => {
+  it('changes posters on a horizontal drag without also opening a pass', async () => {
     const user = userEvent.setup()
     open()
-    const target = await screen.findByRole('button', { name: 'Flip cover for event details' })
+    const target = await screen.findByRole('button', { name: 'Show info' })
     await user.pointer([
       { keys: '[MouseLeft>]', target, coords: { clientX: 200, clientY: 50 } },
       { target, coords: { clientX: 50, clientY: 55 } },
@@ -110,6 +110,32 @@ describe('Discovery', () => {
     expect(target).toHaveAttribute('aria-expanded', 'false')
     await user.click(target)
     expect(target).toHaveAttribute('aria-expanded', 'true')
+  })
+
+  it('uses the venue date even when the same instant falls in different months', async () => {
+    const user = userEvent.setup()
+    const startsAt = '2099-01-31T19:15:00Z'
+    const { container } = open(false, [
+      { ...show, startsAt },
+      { ...lineup[2], startsAt, zoneId: 'Asia/Dubai' },
+    ])
+    const dates = await screen.findByRole('button', { name: 'Dates' })
+    const dialog = container.querySelector('dialog')!
+    // jsdom lacks the native dialog methods. Limit these stand-ins to this element.
+    dialog.showModal = () => { dialog.open = true }
+    dialog.close = () => { dialog.open = false }
+    await user.click(dates)
+    const panel = within(screen.getByRole('dialog', { name: 'Event dates' }))
+    expect(panel.getByRole('button', { name: /31 January 2099/ })).toBeEnabled()
+    await user.click(panel.getByRole('button', { name: 'Next month with shows' }))
+    await user.click(panel.getByRole('button', { name: /1 February 2099/ }))
+    expect(dialog.open).toBe(false)
+    const results = within(screen.getByRole('list'))
+    expect(results.getByRole('link', { name: 'Pop night' })).toBeInTheDocument()
+    expect(results.queryByRole('link', { name: 'Laughs' })).not.toBeInTheDocument()
+    await user.click(screen.getByRole('button', { name: 'Comedy' }))
+    expect(results.getByRole('link', { name: 'Laughs' })).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Dates' })).toBeInTheDocument()
   })
 
   it('sorts a filtered lineup without reordering the carousel or changing the selected layout', async () => {

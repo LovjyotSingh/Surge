@@ -46,9 +46,9 @@
   color: #0a0e01;
 }
 .btn-solid:hover, button.primary:not(:disabled):hover, a.button-link:hover {
-  background: #d2ff78;
-  border-color: #d2ff78;
-  box-shadow: 0 6px 30px -8px #bcff49a6;
+  background: #ffe869;
+  border-color: #ffe869;
+  box-shadow: 0 6px 30px -8px #ffcc3359;
 }
 .catalog { flex: 1; }
 .catalog > .notice { margin: 5vw; }
@@ -180,7 +180,7 @@
   .brand-mark { width: 28px; }
   .main-nav a { font-size: 13px; }
   .user-menu .btn-solid { padding: 0 15px; }
-  .main-nav svg { display: none; }
+  .main-nav svg { flex: none; }
 }
 @media (max-width: 700px) {
   .topbar-inner { gap: 2px 15px; flex-wrap: wrap; padding-block: 8px 0; }
@@ -203,7 +203,30 @@
 }
 
 /* Ticket preview. The stage stays flat for reliable pointer and keyboard targeting. */
-.venue { padding-top: 24px; }
+.venue { padding-top: 24px; isolation: isolate; position: relative; }
+.venue-backdrop {
+  position: absolute;
+  inset: 0 0 auto;
+  height: clamp(390px,38vw,550px);
+  z-index: -1;
+  overflow: hidden;
+  pointer-events: none;
+  mask-image: linear-gradient(transparent, black 15% 40%, transparent);
+}
+.venue-backdrop img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  object-position: 73% 36%;
+  opacity: .42;
+  filter: blur(30px) saturate(1.4);
+  mask-image: linear-gradient(90deg,transparent,black 30% 90%,transparent);
+}
+.venue .ev-head h2 { text-wrap: balance; transform: skew(-4deg); color: #fff8ea; }
+.venue .ev-where { color: #edeae3; }
+.venue .pass-art strong { max-width: 67%; text-shadow: 1px 2px 8px #0008; }
+.venue .pass-art img { object-position: 68% 25%; }
+.venue .pass-art::before { background: linear-gradient(90deg,#06060abf, transparent 72%),linear-gradient(0deg,#050509ab,transparent 60%); }
 .ev-head:has(.pass-wrap) {
   display: grid;
   grid-template-columns: minmax(0,1fr) min(34%,400px);
@@ -236,7 +259,7 @@
   position: absolute;
   inset: -28% -8%;
   z-index: -1;
-  background: radial-gradient(ellipse,#8a4aff46,transparent 70%);
+  background: radial-gradient(ellipse,#ffdc5b24,transparent 70%);
   pointer-events: none;
 }
 .pass-tilt,.pass-object,.pass-face {
@@ -305,7 +328,7 @@
   font: 500 3.5cqw/1.38 var(--f-sans);
 }
 .pass-back > span:nth-child(2) { overflow: auto; }
-.seat.selected { background: var(--c1); box-shadow: 0 0 18px #c1ff4644; }
+.seat.selected { background: var(--c1); box-shadow: 0 0 18px #ffda2444; }
 .stage::before { background: linear-gradient(90deg,#8861ff,#e5d5ff,#8861ff); }
 .stage { color: #ece2ff; }
 .poster img.wide-art { object-position: 79%; }

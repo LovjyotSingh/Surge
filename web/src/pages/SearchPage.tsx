@@ -1,3 +1,4 @@
+import { useSearchParams } from 'react-router'
 import { useEffect, useRef, useState } from 'react'
 import { api } from '../api/client'
 import type { CatalogEvent, SearchParams } from '../api/types'
@@ -48,13 +49,19 @@ interface Results {
 }
 
 export default function SearchPage() {
+  const [params] = useSearchParams()
+  const query = params.get('q') ?? ''
+  return <SearchResults key={query} query={query} />
+}
+
+function SearchResults({ query }: { query: string }) {
   const [localDate] = useState(() => {
     const today = new Date()
     const month = String(today.getMonth() + 1).padStart(2, '0')
     const day = String(today.getDate()).padStart(2, '0')
     return [today.getFullYear(), month, day].join('-')
   })
-  const [filters, setFilters] = useState<Filters>(NO_FILTERS)
+  const [filters, setFilters] = useState<Filters>(() => ({ ...NO_FILTERS, q: query }))
   const [results, setResults] = useState<Results>({
     status: 'loading',
     items: [],

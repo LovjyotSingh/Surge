@@ -1,0 +1,7 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="246" height="166">
+  <filter id="press">
+    <feTurbulence type="fractalNoise" baseFrequency=".49" numOctaves="4" stitchTiles="stitch"/>
+    <feColorMatrix type="matrix" values="0 0 0 0 .06  0 0 0 0 .02  0 0 0 0 .01  4 0 0 0 -2.55"/>
+  </filter>
+  <path filter="url(#press)" d="M0 0h246v166H0z"/>
+</svg>

@@ -3,13 +3,14 @@ import { Link, useSearchParams } from 'react-router'
 import { api } from '../api/client'
 import type { CatalogPage } from '../api/types'
 import TicketPair from '../components/TicketPair'
+import ShowDates from '../components/ShowDates'
 import EventCard from '../components/EventCard'
 import FeaturedEvent from '../components/FeaturedEvent'
 import Icon from '../components/Icons'
 import { useSaved } from '../saved'
-import { hasWideArt } from '../artwork'
+import { isPanorama } from '../artwork'
 import { pickFeatured } from '../featured'
-import { capitalize, GENERIC_ERROR } from '../format'
+import { capitalize, GENERIC_ERROR, nightOf } from '../format'
 
 export default function EventsPage({ saved = false }: { saved?: boolean }) {
   const [page, setPage] = useState<CatalogPage | null>(null)
@@ -20,10 +21,13 @@ export default function EventsPage({ saved = false }: { saved?: boolean }) {
   const sortBy = params.get('order')
   const order = sortBy === 'price' || sortBy === 'seats' ? sortBy : ''
   const lineup = params.get('view') === 'lineup'
+  const requestedDay = params.get('date') || ''
+  const selected = /^\d{4}-\d{2}-\d{2}$/.test(requestedDay) && Number.isFinite(Date.parse(requestedDay)) ? requestedDay : ''
   const city = params.get('location') || ''
   const showPast = params.get('when') === 'past'
   const update = (changes: Record<string, string>) => {
     const next = new URLSearchParams(params)
+    if ('category' in changes || 'location' in changes || 'when' in changes) next.delete('date')
     for (const [key, value] of Object.entries(changes)) {
       if (value) next.set(key, value)
       else next.delete(key)
@@ -47,13 +51,16 @@ export default function EventsPage({ saved = false }: { saved?: boolean }) {
   const primary = pickFeatured(future.length ? future : events, now)
   const shows = primary ? [primary, ...future
     .filter((e) => e.id !== primary.id && e.seatsLeft > 0)
-    .sort((a, b) => Number(hasWideArt(b)) - Number(hasWideArt(a))).slice(0, 3)] : []
+    .sort((a, b) => Number(isPanorama(b)) - Number(isPanorama(a))).slice(0, 3)] : []
   const categories = [...new Set(events.map((e) => e.category))]
   const cities = [...new Set(events.map((e) => e.city))]
   const archive = showPast || future.length === 0
   const pool = saved ? events.filter((e) => ids.includes(e.id)) :
     archive ? events.filter((e) => Date.parse(e.startsAt) < now) : future
-  const filtered = pool.filter((e) => (!category || e.category === category) && (!city || e.city === city))
+  const matches = pool.filter((e) => (!category || e.category === category) && (!city || e.city === city))
+
+  const dates = matches.map(nightOf)
+  const filtered = matches.filter((_, i) => !selected || dates[i] === selected)
 
   if (page && saved && pool.length === 0) {
     return (
@@ -94,11 +101,13 @@ export default function EventsPage({ saved = false }: { saved?: boolean }) {
             <div className="categories" role="group" aria-label="Event category">
               {['', ...categories].map((c) => (
                 <button type="button" key={c} aria-pressed={category === c} onClick={() => update({ category: c })}>
+                  {(c === 'concert' || c === 'comedy' || c === 'sports' || c === 'theatre') && <Icon name={c} size={16} />}
                   {c === 'concert' ? 'Concerts' : capitalize(c) || 'All'}
                 </button>
               ))}
             </div>
             <div className="pickers">
+              <ShowDates dates={dates} selected={selected} choose={(date) => update({ date })} />
               <label className="city-select">
                 <Icon name="pin" size={16} />
                 <select value={city} aria-label="Filter by location" onChange={(e) => update({ location: e.target.value })}>
@@ -119,6 +128,7 @@ export default function EventsPage({ saved = false }: { saved?: boolean }) {
             </div>
           </div>
         </div>
+        {selected && <button className="clear-night" type="button" onClick={() => update({ date: '' })}>Show all dates <Icon name="close" size={14} /></button>}
         {filtered.length === 0 && <p className="empty">
           {!events.length ? 'No events yet.'
             : <>No events match these filters.{' '}

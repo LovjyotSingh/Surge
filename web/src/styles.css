@@ -1,5 +1,5 @@
 :root {
-  --bg: #09090c;
+  --bg: #0c0c0d;
   --s1: #111115;
   --s2: #111113;
   --s3: #18181b;
@@ -11,7 +11,7 @@
   --muted: #a1a1aa;
   /* The portfolio's #66666e is too faint for small text: this one is 6:1 on black, so labels stay WCAG AA. */
   --dim: #8b8b95;
-  --c1: #c1ff46;
+  --c1: #ffda24;
   --c2: #bfaaff;
   --c3: #8b5cff;
   --ok: #34d399;
@@ -23,7 +23,7 @@
   --f-sans: 'Geist Variable', 'Geist', 'Helvetica Neue', 'Segoe UI', system-ui, sans-serif;
   --f-serif: 'Instrument Serif', 'Iowan Old Style', Georgia, serif;
   --f-mono: 'Geist Mono Variable', 'Geist Mono', ui-monospace, 'Cascadia Code', Consolas, monospace;
-  --wrap: 1392px;
+  --wrap: 1536px;
   --gutter-l: max(16px, env(safe-area-inset-left, 0px));
   --gutter-r: max(16px, env(safe-area-inset-right, 0px));
   --ease: cubic-bezier(0.16, 1, 0.3, 1);

@@ -1,3 +1,19 @@
+import type { CatalogEvent } from './api/types'
+
+// A night belongs to the calendar day at its venue, even for fans abroad.
+const zones = new Map<string, Intl.DateTimeFormat>()
+export function nightOf(event: CatalogEvent) {
+  const zone = event.zoneId
+  if (!zones.has(zone)) {
+    try {
+      zones.set(zone, new Intl.DateTimeFormat('sv-SE', { timeZone: zone, year: 'numeric', month: '2-digit', day: '2-digit' }))
+    } catch {
+      return event.startsAt.slice(0, 10)
+    }
+  }
+  return zones.get(zone)!.format(new Date(event.startsAt))
+}
+
 export function formatSaleTime(iso: string, zoneId: string): string {
   const date = new Date(iso)
   try {

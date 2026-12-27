@@ -6,7 +6,7 @@ import type { CatalogEvent, EventDetail, HoldResponse, OrderResponse, SeatStateC
 import { useAuth } from '../auth/context'
 import { loginPath, verifyPath } from '../auth/redirect'
 import Countdown from '../components/Countdown'
-import { artwork } from '../artwork'
+import { campaign } from '../artwork'
 import SeatMap from '../components/SeatMap'
 import TicketPreview from '../components/TicketPreview'
 import TicketLink from '../components/TicketLink'
@@ -253,7 +253,10 @@ function EventView({ eventId }: { eventId: number }) {
   const estimate = chosen.reduce((sum, s) => sum + s.basePriceInr, 0)
 
   return (
-    <main className="page venue">
+    <main className="page venue" id="content">
+      {catalog && <div className="venue-backdrop" aria-hidden="true">
+        <img src={campaign(catalog)} alt="" />
+      </div>}
       <Link to="/" className="back">
         <span aria-hidden="true">←</span> All events
       </Link>
@@ -261,7 +264,7 @@ function EventView({ eventId }: { eventId: number }) {
         {catalog && <TicketPreview event={catalog} chosen={chosen} />}
         {catalog && (
           <p className="label">
-            {capitalize(catalog.category)} · {catalog.city}
+            {capitalize(catalog.category)} · {catalog.artist || catalog.city}
           </p>
         )}
         <h2>{catalog?.title ?? event.title}</h2>
@@ -299,7 +302,7 @@ function EventView({ eventId }: { eventId: number }) {
       )}
 
       <SeatMap seats={event.seats} selected={selected} onToggle={toggle} maxSelect={MAX_SEATS}
-        tools={{ locked: Boolean(hold || order || busy), change: setSelected, image: catalog ? artwork(catalog) : undefined }} />
+        tools={{ locked: Boolean(hold || order || busy), change: setSelected, image: catalog ? campaign(catalog) : undefined }} />
 
       <section className="booking" aria-label="Booking">
         {hold && (

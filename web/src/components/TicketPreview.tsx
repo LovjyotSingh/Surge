@@ -1,7 +1,7 @@
 import { useState } from 'react'
 import type { PointerEvent } from 'react'
 import type { CatalogEvent, SeatView } from '../api/types'
-import { artwork, showTitle } from '../artwork'
+import { campaign, showTitle } from '../artwork'
 import { dateBadge } from '../format'
 
 function tilt(event: PointerEvent<HTMLButtonElement>) {
@@ -30,7 +30,7 @@ export default function TicketPreview({ event, chosen }: { event: CatalogEvent; 
         <span className="pass-object">
           <span className="pass-face pass-front" aria-hidden="true">
             <span className="pass-art">
-              <img src={artwork(event)} alt="" width="504" height="330" />
+              <img src={campaign(event)} alt="" width="504" height="330" />
               <span className="pass-label">Surge &nbsp; / &nbsp; Preview</span>
               <strong>{showTitle(event.title)}</strong>
               <span className="pass-seats" key={seats}>{seats || 'Flip for details ↻'}</span>

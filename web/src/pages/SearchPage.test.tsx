@@ -1,9 +1,10 @@
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
-import { MemoryRouter } from 'react-router'
+import { MemoryRouter, Route, Routes } from 'react-router'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { api } from '../api/client'
 import type { CatalogEvent } from '../api/types'
+import QuickFind from '../components/QuickFind'
 import SearchPage from './SearchPage'
 
 vi.mock('../api/client', async (importOriginal) => {
@@ -53,6 +54,25 @@ afterEach(() => {
 })
 
 describe('SearchPage', () => {
+  it('passes the exact quick search text into the results page', async () => {
+    const user = userEvent.setup()
+    mocked.search.mockResolvedValue(page([]))
+    render(
+      <MemoryRouter>
+        <QuickFind />
+        <Routes>
+          <Route path="/" element={null} />
+          <Route path="/search" element={<SearchPage />} />
+        </Routes>
+      </MemoryRouter>,
+    )
+    const field = screen.getByRole('searchbox', { name: 'Search artists, events or venues' })
+    await user.type(field, '  Jazz & Blues + Funk  {Enter}')
+    expect(await screen.findByLabelText('Search events')).toHaveValue('Jazz & Blues + Funk')
+    await waitFor(() => expect(mocked.search).toHaveBeenCalledWith(
+      expect.objectContaining({ q: 'Jazz & Blues + Funk' })))
+  })
+
   it('sets the local start date and clears the entire filter set', async () => {
     const user = userEvent.setup()
     mocked.search.mockResolvedValue(page([hit()]))

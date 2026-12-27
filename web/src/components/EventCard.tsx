@@ -1,7 +1,7 @@
 import { useState } from 'react'
 import { Link } from 'react-router'
 import type { CatalogEvent } from '../api/types'
-import { poster, showTitle } from '../artwork'
+import { campaign, isPanorama, showTitle } from '../artwork'
 import { capitalize, dateBadge, formatInr, formatSaleTime, seatsLeftText } from '../format'
 import { SaveButton } from './Saved'
 import Icon from './Icons'
@@ -16,7 +16,8 @@ export default function EventCard({ event: e }: { event: CatalogEvent }) {
   return (
     <li className="ev-card" data-category={e.category}>
       <div className="poster">
-        <img src={poster(e)} className={e.id === 1 ? 'wide-art' : undefined} width="504" height="330" loading="lazy" alt="" />
+        <img src={campaign(e)} className={isPanorama(e) ? 'wide-art' : undefined} width="504" height="330" loading="lazy" alt="" />
+        <span className="poster-genre" aria-hidden="true">{capitalize(e.category)}</span>
       </div>
       <div className="date-tile" aria-hidden="true"><b>{badge.day}</b>{badge.month}</div>
       <SaveButton id={e.id} title={title} />
